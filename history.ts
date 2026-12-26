@@ -1,11 +1,11 @@
-// A thread's run read off its entries (`readRun`), and what an entry says (`spokenIn`), pure. What people said is read
-// off the entries themselves, never from the agent's account of it.
+// A thread's run read off its entries (`readRun`), what an entry says (`spokenIn`), and the question behind a request
+// (`askedIn`). What people said is read off the entries themselves, never from the agent's account of it.
 
 import { type EpochMs, epochOf, NO_TIME } from "@earendil-works/pi-roam/v1";
 import { inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/worker";
-import type { Question, Run, Said } from "./run.ts";
-import { keepEnds } from "./words.ts";
+import type { Asked, Question, Run, Said } from "./run.ts";
+import { keepEnds, quoted } from "./words.ts";
 
 /** Roam's own entries for a question: raised, and settled. */
 const RAISED = "pi.things.request";
@@ -17,25 +17,30 @@ const WROTE_MAX = 20_000;
 /** The longest answer a run carries. */
 const ANSWER_MAX = 100_000;
 
+/** What reading needs of a conversation beside the entries at hand. */
+export type Source = {
+	/** Up to `limit` entries up to entry `last`, the newest first. */
+	readonly back: (last: number, limit: number) => Promise<readonly EntryRecord[]>;
+	/** The whole arguments of a call that asked a question, by its id, where the worker still knows them. */
+	readonly whole: (call: string) => string | undefined;
+};
+
 /** What `readRun` finds in a run's entries. */
 export type Read = Pick<Run, "said" | "asks" | "work" | "news"> & { readonly text: string };
 
-/**
- * Reads a run's `entries`, the oldest first. `whole`: the whole arguments of a call that asked a question, by its id,
- * where the worker still knows them; the history keeps their start.
- */
-export function readRun(entries: readonly EntryRecord[], whole: (call: string) => string | undefined): Read {
+/** Reads a run's `entries`, the oldest first. */
+export async function readRun(entries: readonly EntryRecord[], source: Source): Promise<Read> {
 	const said: Said[] = [];
 	const asks: Question[] = [];
-	const calls = new Map<string, string>();
 	let text = "";
 	let worked = false;
 	for (const entry of entries) {
 		const message = entry.model?.[0];
 		const author = inputAuthor(entry);
-		if (message?.role === "toolResult") callsOf(message, calls);
-		else if (entry.kind === RAISED) asks.push(askedIn(entry, whole, calls));
-		else if (entry.kind === SETTLED) said.push(settledIn(entry));
+		if (entry.kind === RAISED) {
+			const { text, cut } = (await askedIn(entry, source)) ?? UNKNOWN_WORDS;
+			asks.push({ request: requestIn(entry).request, text, cut });
+		} else if (entry.kind === SETTLED) said.push(await settledIn(entry, source));
 		else if (author?.kind === "person") {
 			const kept = keepEnds(wordsOf(entry), WROTE_MAX);
 			said.push({ kind: "wrote", entry: entry.id, name: author.name, ...kept });
@@ -55,39 +60,71 @@ export function readRun(entries: readonly EntryRecord[], whole: (call: string) =
 	};
 }
 
-function callsOf(
-	message: { readonly toolCallId: string; readonly details?: unknown },
-	calls: Map<string, string>,
-): void {
-	// Cast: a script's result lists the calls it made, each with its arguments' start (Durable's `CodeModeDetails`).
-	const details = (message.details ?? {}) as { calls?: readonly { readonly id: number; readonly args?: string }[] };
-	for (const { id, args } of details.calls ?? []) calls.set(`${message.toolCallId}/c${id}`, args ?? "");
+const UNKNOWN_WORDS = { text: "", cut: true };
+
+/** What an entry of a question's holds, raised or settled. */
+type RequestData = {
+	readonly request: string;
+	readonly toolCall?: string;
+	readonly status?: Extract<Said, { readonly kind: "settled" }>["status"];
+	readonly answer?: { readonly text: string };
+};
+
+function requestIn(entry: EntryRecord): RequestData {
+	// Cast: only the sessions plugin writes these kinds, with the request's id and the call that raised it, and once
+	// settled how, with the answer.
+	return entry.data as RequestData;
 }
 
-function askedIn(
-	entry: EntryRecord,
-	whole: (call: string) => string | undefined,
-	calls: ReadonlyMap<string, string>,
-): Question {
-	// Cast: only the sessions plugin writes this kind, with the request's id and the call that raised it.
-	const { request, toolCall } = entry.data as { readonly request: string; readonly toolCall: string };
-	return { request, ...questionOf(whole(toolCall) ?? calls.get(toolCall) ?? "") };
-}
-
-function settledIn(entry: EntryRecord): Said {
-	// Cast: only the sessions plugin writes this kind, with how the request settled and, answered, the answer.
-	const { request, status, answer } = entry.data as {
-		readonly request: string;
-		readonly status: Extract<Said, { readonly kind: "settled" }>["status"];
-		readonly answer?: { readonly text: string };
-	};
+async function settledIn(entry: EntryRecord, source: Source): Promise<Said> {
+	const { request, status = "closed", answer } = requestIn(entry);
+	const asked = status === "closed" ? undefined : await askedIn(entry, source);
 	return {
 		kind: "settled",
 		entry: entry.id,
 		request,
 		status,
 		...(answer === undefined ? {} : { answer: answer.text }),
+		...(asked === undefined ? {} : { asked }),
 	};
+}
+
+/** How many entries back a question is looked for: it is among the last before its answer, unless people wrote a lot. */
+const BACK_MAX = 2_000;
+const BACK_PAGE = 100;
+
+/**
+ * The question behind `entry`, which raised or settled it, from the call that asked it: made by a script, whose result
+ * keeps the start of its calls' arguments, or by the agent itself.
+ */
+async function askedIn(entry: EntryRecord, source: Source): Promise<Asked | undefined> {
+	const { toolCall } = requestIn(entry);
+	if (toolCall === undefined) return undefined;
+	const [outer] = toolCall.split("/");
+	let args = source.whole(toolCall);
+	// A script's result may stand after the request it raised.
+	for (let last = entry.id + BACK_PAGE / 2; last > Math.max(0, entry.id - BACK_MAX); ) {
+		const entries = await source.back(last, BACK_PAGE);
+		for (const one of entries) {
+			const message = one.model?.[0];
+			if (message?.role === "toolResult" && message.toolCallId === outer) args ??= argsIn(message.details, toolCall);
+			if (message?.role !== "assistant") continue;
+			const call = message.content.find((part) => part.type === "toolCall" && part.id === outer);
+			if (call?.type !== "toolCall") continue;
+			if (outer === toolCall) args ??= JSON.stringify(call.arguments);
+			return { ...questionOf(args ?? ""), entry: one.id };
+		}
+		if (entries.length < BACK_PAGE) return undefined;
+		last = entries.at(-1)!.id - 1;
+	}
+	return undefined;
+}
+
+/** The arguments of call `toolCall` of a script, their start, off the script's result. */
+function argsIn(details: unknown, toolCall: string): string | undefined {
+	// Cast: a script's result lists the calls it made, each with its arguments' start (Durable's `CodeModeDetails`).
+	const { calls } = (details ?? {}) as { calls?: readonly { readonly id: number; readonly args?: string }[] };
+	return calls?.find(({ id }) => toolCall.endsWith(`/c${id}`))?.args;
 }
 
 /**
@@ -120,13 +157,35 @@ export function saidAt(entry: EntryRecord): EpochMs {
 }
 
 /** Who says what in `entry`; `undefined` for one that carries no words of a person, an agent or the thread. */
-export function spokenIn(entry: EntryRecord): { readonly by: string; readonly text: string } | undefined {
+export async function spokenIn(
+	entry: EntryRecord,
+	source: Source,
+): Promise<{ readonly by: string; readonly text: string } | undefined> {
+	if (entry.kind === RAISED) {
+		const asked = await askedIn(entry, source);
+		return { by: "the thread", text: `asked a person ${quoted(asked)}` };
+	}
+	if (entry.kind === SETTLED) {
+		const { status, answer } = requestIn(entry);
+		const how = status === "resolved" ? `answered: ${answer?.text ?? ""}` : status;
+		return { by: "app", text: `the question ${quoted(await askedIn(entry, source))} was ${how}` };
+	}
 	const text = wordsOf(entry);
 	if (text === "") return undefined;
 	const author = inputAuthor(entry);
 	if (author !== undefined) return { by: `${author.kind} ${author.name}`, text };
 	if (entry.model?.[0]?.role === "assistant") return { by: "the thread", text };
 	return isInput(entry) ? { by: "app", text } : undefined;
+}
+
+/** All of `entry`, for whoever reads it whole: its words, and the calls it made, where a long question stands. */
+export function wholeOf(entry: EntryRecord): string {
+	const message = entry.model?.[0];
+	if (message?.role !== "assistant") return wordsOf(entry);
+	const calls = message.content.flatMap((part) =>
+		part.type === "toolCall" ? [`[called ${part.name}: ${JSON.stringify(part.arguments)}]`] : [],
+	);
+	return [wordsOf(entry), ...calls].filter((text) => text !== "").join("\n\n");
 }
 
 /** An entry's words; an input's without what the harness put around them. */

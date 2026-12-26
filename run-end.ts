@@ -3,7 +3,7 @@
 
 import { type Context, type EpochMs, epochNow, NO_TIME } from "@earendil-works/pi-roam/v1";
 import type { EntryId, EntryRecord, GenerationHooks } from "@earendil-works/pi-roam/v1/worker";
-import { readRun, saidAt } from "./history.ts";
+import { readRun, type Source, saidAt } from "./history.ts";
 import type { Run } from "./run.ts";
 
 type OnRunEnd = GenerationHooks["onRunEnd"];
@@ -16,18 +16,18 @@ const STOPPED: ReadonlySet<string> = new Set(["aborted", "reset", "nothing_to_an
 /** How many entries one read takes. */
 const PAGE = 100;
 
-/** The run that ended with `end`; `whole` as `readRun` takes it. `undefined` for one that placed nothing. */
-export async function runEnded(
-	end: End,
-	api: Api,
-	whole: (call: string) => string | undefined,
-	context: Context,
-): Promise<Run | undefined> {
+/** The run that ended with `end`; `whole` as `Source` has it. `undefined` for one that placed nothing. */
+export async function runEnded(end: End, api: Api, whole: Source["whole"], context: Context): Promise<Run | undefined> {
 	const endedAt = epochNow();
 	const { first, last } = end;
 	if (first === undefined || last === undefined) return undefined;
-	const { text, ...read } = readRun(await entriesOf(first, last, api, context), whole);
-	const before = await lastSaidBefore(first, api, context);
+	const back: Source["back"] = async (newest, limit) => {
+		// Cast: an entry's id is its number.
+		const query = { maxEntryId: newest as EntryId, order: "descending" } as const;
+		return (await api.entries(query, limit, undefined, context)).items;
+	};
+	const { text, ...read } = await readRun(await entriesOf(first, last, api, context), { back, whole });
+	const before = await lastSaidBefore(first, back);
 	return { ...read, ...outcomeOf(end, text), run: last, endedAt, before };
 }
 
@@ -50,11 +50,8 @@ async function entriesOf(first: EntryId, last: EntryId, api: Api, context: Conte
 }
 
 /** When something was last said before entry `first`: later than the server last heard of, and it missed something. */
-async function lastSaidBefore(first: EntryId, api: Api, context: Context): Promise<EpochMs> {
-	// Cast: the id right before; entries' ids are numbers from 1 on.
-	const query = { maxEntryId: (first - 1) as EntryId, order: "descending" } as const;
+async function lastSaidBefore(first: EntryId, back: Source["back"]): Promise<EpochMs> {
 	if (first <= 1) return NO_TIME;
 	// One page: a run's end is among the newest entries before the next one's start.
-	const { items } = await api.entries(query, PAGE, undefined, context);
-	return items.map(saidAt).find((at) => at !== NO_TIME) ?? NO_TIME;
+	return (await back(first - 1, PAGE)).map(saidAt).find((at) => at !== NO_TIME) ?? NO_TIME;
 }

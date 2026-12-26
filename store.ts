@@ -84,12 +84,13 @@ export type StoredThread = Static<typeof StoredThread>;
 
 /**
  * A report not delivered yet: the run it is of by its last entry (of something missed: a number of its own), how that
- * ended, its answer and what people said until then.
+ * ended, its answer and what people said until then; `at` when that happened.
  */
 const StoredReport = obj({
 	coordinator: CoordinatorId,
 	session: SessionId,
 	run: int(),
+	at: EpochMs,
 	outcome: Outcome,
 	text: str(),
 	said: str(),
@@ -124,7 +125,7 @@ export const CoordinatorStore = coordinatorPlugin.local("store", {
 		threads: queries(NotedThread, { here: One, of: obj({ coordinator: CoordinatorId, sessions: arr(SessionId) }) }),
 		/** One thread with what people said there. */
 		whole: queries(StoredThread, { one: obj(OfThread) }),
-		/** A Coordinator's undelivered reports, each thread's in the order of its runs. */
+		/** A Coordinator's undelivered reports, in the order things happened. */
 		reports: queries(StoredReport, { ofCoordinator: One }),
 		put: method(obj({ coordinator: CoordinatorId, place: WorkspaceId, goal: str(), limit: int() }), nul()),
 		/** Changes the fields given of a Coordinator. */
@@ -148,7 +149,7 @@ export const CoordinatorStore = coordinatorPlugin.local("store", {
 			obj({
 				...OfThread,
 				...THREAD_CHANGES,
-				reports: arr(obj({ run: int(), outcome: Outcome, text: str(), said: str() })),
+				reports: arr(obj({ run: int(), at: EpochMs, outcome: Outcome, text: str(), said: str() })),
 			}),
 			nul(),
 		),
@@ -214,12 +215,17 @@ const Threads = evolveTable(ThreadsV1, (table) =>
 );
 
 /** One row per report not delivered yet. */
-const Reports = coordinatorPlugin.table("reports", {
+const ReportsV1 = coordinatorPlugin.table("reports", {
 	version: 1,
 	columns: { coordinator: CoordinatorId, session: SessionId, run: int(), outcome: str(), text: str(), said: str() },
 	key: ["coordinator", "session", "run"],
 	indexes: { by_session: ["session"] },
 });
+
+/** Version 2: when what it tells happened, the order they go in. */
+const Reports = evolveTable(ReportsV1, (table) =>
+	table.add("at", int<EpochMs>({ default: NO_TIME })).index("by_at", ["coordinator", "at", "session", "run"]),
+);
 
 type CoordinatorRow = Readonly<StoredCoordinator>;
 
@@ -286,10 +292,11 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				// Cast: written by `record` alone, whose schema checked it.
 				{ map: (row) => ({ ...row, outcome: row.outcome as Outcome }), reads: REPORT_COLUMNS },
 				{
-					// The key.
+					// Index `by_at`.
 					ofCoordinator: ({ coordinator }: { coordinator: CoordinatorId }) =>
 						query(Reports)
 							.where((row) => eq(row.coordinator, coordinator))
+							.orderBy((row) => row.at)
 							.orderBy((row) => row.session)
 							.orderBy((row) => row.run),
 				},
@@ -384,4 +391,4 @@ const NOTED_COLUMNS = [
 	"here",
 ] as const;
 
-const REPORT_COLUMNS = ["coordinator", "session", "run", "outcome", "text", "said"] as const;
+const REPORT_COLUMNS = ["coordinator", "session", "run", "at", "outcome", "text", "said"] as const;

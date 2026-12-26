@@ -58,10 +58,14 @@ const SWEEP_MS = 60_000;
 export function serveReports(host: FacetHost<PiRoamPrincipal>, turns: Turns): void {
 	contribute(host, coordinatorPlugin.id("reports"), (self) => {
 		const runtime = self.registry(ServerRuntime);
+		const looks: Looks = {
+			workers: async () => (await runtime.value.runner(BACKGROUND_CONTEXT))?.state() ?? {},
+			started: new Map(),
+		};
 		self.onLive(async (ctx) => {
 			for (;;) {
 				// Not with `ctx`: what is reached through it stays until this ends, and would keep sessions' workers up.
-				await sweep(runtime.value.host, turns, ctx);
+				await sweep(runtime.value.host, turns, looks, ctx);
 				await sleep(SWEEP_MS, ctx);
 			}
 		});
@@ -70,7 +74,7 @@ export function serveReports(host: FacetHost<PiRoamPrincipal>, turns: Turns): vo
 }
 
 /** Looks after every Coordinator once; what fails for one is reported and tried again at the next sweep. */
-export async function sweep(host: Root, turns: Turns, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+export async function sweep(host: Root, turns: Turns, looks: Looks, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
 	let after: string | undefined;
 	do {
 		const page = await host.root(async (root) => {
@@ -80,7 +84,7 @@ export async function sweep(host: Root, turns: Turns, ctx: Ctx<PiRoamPrincipal>)
 		for (const { coordinator } of page.items)
 			try {
 				await host.root(async (root) => {
-					await sweepOne({ store: await root.get(CoordinatorStore, {}), coordinator, turns }, root);
+					await sweepOne({ store: await root.get(CoordinatorStore, {}), coordinator, turns }, looks, root);
 				}, ctx);
 			} catch (error) {
 				if (ctx.abortSignal?.aborted === true) throw error;
@@ -91,7 +95,7 @@ export async function sweep(host: Root, turns: Turns, ctx: Ctx<PiRoamPrincipal>)
 }
 
 /** The sweep of one Coordinator (see the file's head); nothing while its workspace is archived. */
-async function sweepOne(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void> {
+async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>): Promise<void> {
 	if ((await placed((await ownOf(known, root)).place, root)) === undefined) return;
 	await keepOwnSession(known, root);
 	const own = await ownOf(known, root);
@@ -107,14 +111,39 @@ async function sweepOne(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void>
 		// Never heard of: its first run makes it known. (`look` lists it.)
 		if (row === undefined) continue;
 		if (!row.here) await store.setThread({ coordinator, session: one.session, here: true }, root);
-		if (!isBusy(one) && unseen(one.touchedAt, row.touchedAt)) await missed(known, one, root);
+		if (isBusy(one)) await refreshed(one, looks, root);
+		else if (unseen(one.touchedAt, row.touchedAt)) await missed(known, one, root);
 	}
 	await markAbsent(known, own, new Set(live.map(({ session }) => session)), root);
 	await deliver(known, root);
 }
 
+/** What sweeps look at beside the store: which sessions' workers run, and the sessions started to say how they stand. */
+export type Looks = {
+	readonly workers: () => Promise<Readonly<Record<SessionId, unknown>>>;
+	/** Each with when it last said something: started once for that, not at every sweep. */
+	readonly started: Map<SessionId, EpochMs>;
+};
+
+/**
+ * A session whose worker died as its run ended stays busy in Roam's rows until someone opens it: nobody is left to say
+ * that it is done. So one said to be busy without a worker is started once, and tells.
+ */
+async function refreshed({ session, touchedAt }: Live, looks: Looks, root: Ctx<PiRoamPrincipal>): Promise<void> {
+	if ((await looks.workers())[session] !== undefined || looks.started.get(session) === touchedAt) return;
+	looks.started.set(session, touchedAt);
+	try {
+		await (await root.get(SessionControl, { session })).answer({}, root);
+	} catch (error) {
+		reportError("coordinator: starting a session that seems busy", error, root);
+	}
+}
+
 /** How long a run's end may take to get here before the sweep counts it as missed. */
 const ARRIVES_MS = 30_000;
+
+/** How far back a thread of before is worth a word. */
+const LONG_PAST_MS = 7 * 24 * 3_600_000;
 
 /** Whether something was said at `touchedAt` that wasn't seen, when all was up to `seen`. */
 function unseen(touchedAt: EpochMs, seen: EpochMs): boolean {
@@ -127,17 +156,35 @@ async function missed({ store, coordinator, turns }: Known, live: Live, root: Ct
 	await turns.in(`thread:${coordinator}:${session}`, async () => {
 		const row = await wholeOf(store, { coordinator, session }, root);
 		if (row === undefined || !unseen(touchedAt, row.touchedAt)) return;
-		const seen = { coordinator, session, touchedAt, asking: await anyOpen(row.questions, root) };
-		// Not seen at all yet, a row of before that was kept: from now on it is.
-		if (row.touchedAt === NO_TIME) return store.setThread(seen, root);
+		const asking = await anyOpen(row.questions, root);
+		const seen = { coordinator, session, touchedAt, asking, givenAt: NO_TIME };
+		// A row of a version that didn't note what it saw: whether something was missed isn't known, so it is said once,
+		// unless that is long past.
+		if (row.touchedAt === NO_TIME && touchedAt < epochNow() - LONG_PAST_MS) return store.setThread(seen, root);
 		const report = missedReport(row, touchedAt, touchedAt);
-		await store.record({ ...seen, line: "", resolved: false, said: "", reports: [report] }, root);
+		const line = await newestLine(session, root);
+		await store.record({ ...seen, line, resolved: false, said: "", reports: [report] }, root);
 	});
+}
+
+/** How far back the newest answer is looked for, in entries. */
+const ANSWER_ENTRIES = 50;
+
+/** The line of a thread that did something unseen: its newest answer's. This starts its session, once per gap. */
+async function newestLine(session: SessionId, root: Ctx<PiRoamPrincipal>): Promise<string> {
+	try {
+		const control = await root.get(SessionControl, { session });
+		const { answers } = await control.answer({ entries: ANSWER_ENTRIES }, root);
+		return lineOf(answers.at(-1)?.text ?? "");
+	} catch (error) {
+		reportError("coordinator: reading a thread's newest answer", error, root);
+		return "";
+	}
 }
 
 /** What the coordinator hears of a thread, last seen as `row`, that did something unseen until `to`. */
 function missedReport({ taken, touchedAt, said }: StoredThread, to: EpochMs, run: number): NewReport {
-	return { run, outcome: "missed", text: missedText({ after: taken, from: touchedAt, to }), said };
+	return { run, at: to, outcome: "missed", text: missedText({ after: taken, from: touchedAt, to }), said };
 }
 
 type NewReport = Omit<StoredReport, "coordinator" | "session">;
@@ -228,7 +275,13 @@ async function told(run: Run, row: StoredThread | undefined, root: Ctx<PiRoamPri
 	const worth = run.work || (row?.asking === true && run.said.some(({ kind }) => kind === "wrote"));
 	const asks = run.asks.some(({ request }) => !settled.has(request));
 	if (worth && !asks) {
-		reports.push({ run: run.run, outcome: run.outcome, text: run.text, said });
+		reports.push({
+			run: run.run,
+			at: run.endedAt,
+			outcome: run.outcome,
+			text: run.text,
+			said,
+		});
 		said = "";
 	}
 	return { ...seen, line, resolved: false, said, reports };
@@ -257,12 +310,13 @@ async function lineSaid(one: Said, questions: readonly Question[], ctx: Ctx<PiRo
 			: outcome.kind === "declined"
 				? [outcome.name ?? ""].filter((name) => name !== "")
 				: [];
-	const question = questions.find(({ request }) => request === one.request);
+	const kept = questions.find(({ request }) => request === one.request);
+	const question = kept === undefined || kept.cut ? one.asked : kept;
 	return settledLine({ entry: one.entry, names, question, status: one.status, answer: one.answer });
 }
 
 /**
- * Delivers the reports kept, each thread's in order, then tells of room for work that was refused. Before each one it
+ * Delivers the reports kept, each thread's in order, or, with none to go, tells of room for work that was refused. Before each one it
  * looks where both are now: the coordinator's session, which gets nothing outside its workspace, and the thread, of
  * which nothing is told while it is Private, archived or elsewhere. What can't go now stays for a later sweep.
  */
@@ -270,41 +324,48 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise
 	const { store, coordinator, turns } = known;
 	await turns.in(`deliver:${coordinator}`, async () => {
 		let after: string | undefined;
+		let told = false;
 		do {
 			const from = after === undefined ? {} : { after };
 			const page = await store.reports.ofCoordinator.page({ coordinator }, 20, root, from);
 			for (const report of page.items) {
-				const own = await ownOf(known, root);
-				if (!(await isHome(own, root))) return;
-				if (!(await send(own, report, root))) continue;
+				if (!(await isHome(await ownOf(known, root), root))) return;
+				if (!(await send(known, report, root))) continue;
 				const { session, run } = report;
 				await store.delivered({ coordinator, session, run }, root);
-				// It makes the coordinator look at what is left anyway.
-				await store.toldRoom({ coordinator, refusedAt: own.refusedAt }, root);
+				told = true;
 			}
 			after = page.next;
 		} while (after !== undefined);
-		await tellRoom(known, root);
+		if (!told) await tellRoom(known, root);
 	});
 }
 
 /**
- * The plugin as who speaks: Roam keeps its messages through a Stop, unlike another session's, which it drops on the
- * way. The text names the thread.
+ * The plugin as who speaks, under the name its card shows: a report's thread, else the coordinator. Roam keeps a
+ * plugin's messages through a Stop, unlike another session's, which it drops on the way.
  */
-const AUTHOR = { kind: "plugin", plugin: coordinatorPlugin.name, name: "Coordinator" } as const;
+function authorNamed(name: string) {
+	return { kind: "plugin", plugin: coordinatorPlugin.name, name } as const;
+}
 
-/** Puts a thread's report before the coordinator, once per run; `false` while the thread isn't here for everyone. */
-async function send(own: Own, report: StoredReport, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+/** Puts a thread's report before the coordinator, once per run; `false` while one of the two isn't here for everyone. */
+async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
 	const { session, run, outcome, text, said } = report;
+	const made = outcome === "missed" || (await placed(session, root)) === undefined ? [] : await madeIn(session, root);
+	const { session: chat } = await ownOf(known, root);
+	const control = await root.get(SessionControl, { session: chat });
+	// Its worker is up once it answered: from here to the send nothing waits, so both are looked at now.
+	await control.answer({}, root);
+	const own = await ownOf(known, root);
 	const at = await placed(session, root);
+	if (own.session !== chat || !(await isHome(own, root))) return false;
 	if (at === undefined || at.private || at.parent !== own.place) return false;
-	const made = outcome === "missed" ? [] : await madeIn(session, root);
-	await (await root.get(SessionControl, { session: own.session })).send(
+	await control.send(
 		{
 			text: reportText({ thread: session, name: at.name, outcome, text, said, made }),
 			entry: { kind: ReportEntry.kind, data: { thread: session, outcome, text, made } },
-			author: AUTHOR,
+			author: authorNamed(at.name),
 			requestId: `coordinator:report:${session}:${run}`,
 			whenBusy: "followUp",
 		},
@@ -324,14 +385,17 @@ async function quietSince(known: Known, own: Own, root: Ctx<PiRoamPrincipal>): P
 	});
 }
 
-/** Tells the coordinator once that there is room, when it was refused some and no report told it to look again. */
+/**
+ * Tells the coordinator once that there is room, when it was refused some and started nothing since. Not right behind a
+ * report, which makes it look at what is left: should it not, the next sweep tells it.
+ */
 async function tellRoom(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void> {
 	const own = await ownOf(known, root);
 	if (own.refusedAt === NO_TIME || !(await isHome(own, root)) || !(await hasRoom(known, own, undefined, root))) return;
 	const requestId = `coordinator:room:${own.refusedAt}`;
 	const message = {
 		text: roomText(await quietSince(known, own, root)),
-		author: AUTHOR,
+		author: authorNamed("Coordinator"),
 		requestId,
 		whenBusy: "followUp",
 	} as const;

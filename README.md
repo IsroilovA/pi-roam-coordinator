@@ -46,7 +46,8 @@ Coordinator. An agent makes one when asked to, where it may make places.
 
 ## Who sees and does what
 
-Everybody in the place shares one coordinator. Their role there decides:
+Everybody in the place shares one coordinator. Who may read the chat reads the reports of all threads there, also
+someone the chat's session alone was shared with. Their role in the place decides:
 
 | Role | May |
 | --- | --- |
@@ -86,8 +87,8 @@ Everybody in the place shares one coordinator. Their role there decides:
 
 `badlogic__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
 session; a place's **Coordinator tools** switch it off for the agents there. A coordinator's own session has `start`,
-`tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `badlogic__coordinator__coordinator`, a thread has `note`;
-`api("badlogic__coordinator__coordinator")` describes them.
+`tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `badlogic__coordinator__coordinator`, a thread
+has `note`; `api("badlogic__coordinator__coordinator")` describes them.
 
 ## Develop
 

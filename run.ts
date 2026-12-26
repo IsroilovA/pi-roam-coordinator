@@ -12,9 +12,16 @@ export const Question = obj({ request: str(), text: str(), cut: bool() });
 /** A question a thread asked (see `Question`). */
 export type Question = Static<typeof Question>;
 
+/** A question as the history has it, `cut` when only its start: the whole is in the message at `entry` that asked it. */
+export const Asked = obj({ text: str(), cut: bool(), entry: int() });
+
+/** A question as the history has it (see `Asked`). */
+export type Asked = Static<typeof Asked>;
+
 /**
  * What a person did in a run, at `entry` of the thread's history: a message they wrote (`left`: how many characters the
- * text leaves out), or how a question of the thread's was settled (`answer` in the person's words).
+ * text leaves out), or how a question of the thread's was settled (`answer` in the person's words, `asked` where the
+ * history still has it).
  */
 export const Said = union([
 	obj({ kind: lit("wrote"), entry: int(), name: str(), text: str(), left: int() }),
@@ -24,6 +31,7 @@ export const Said = union([
 		request: str(),
 		status: oneOf("resolved", "declined", "expired", "closed"),
 		answer: opt(str()),
+		asked: opt(Asked),
 	}),
 ]);
 

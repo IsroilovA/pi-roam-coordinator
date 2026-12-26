@@ -49,7 +49,7 @@ export default defineFacet((host, self) => {
 	/** The whole arguments of the calls that asked a person something, by the call: the history cuts long ones. */
 	const questions = new Map<string, string>();
 	const whole = (call: string) => questions.get(call);
-	serveThreadMessages(host);
+	serveThreadMessages(host, whole);
 	const asked = hook(ToolTask, {
 		beforeTool: (call) => {
 			if (call.name !== ASK) return undefined;

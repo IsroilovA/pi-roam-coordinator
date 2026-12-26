@@ -105,7 +105,7 @@ export function missedText({
 	readonly from: EpochMs;
 	readonly to: EpochMs;
 }) {
-	const since = from === BEFORE_ALL ? `until ${timeText(to)}` : `between ${timeText(from)} and ${timeText(to)}`;
+	const since = from <= BEFORE_ALL ? `until ${timeText(to)}` : `between ${timeText(from)} and ${timeText(to)}`;
 	const where = after < 0 ? "" : ` with \`after: ${after}\``;
 	return (
 		`What happened in this thread ${since} didn't reach you: the app was off, or the thread was somewhere else. ` +
@@ -120,20 +120,29 @@ function timeText(at: EpochMs): string {
 	return `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
+/** A question's words, `cut` when only their start; `entry`: the message that has the whole. */
+type Quotable = Pick<Question, "text" | "cut"> & { readonly entry?: number };
+
+/** A question in quotes; one not known whole says where to read it. */
+export function quoted(question: Quotable | undefined): string {
+	if (question !== undefined && !question.cut) return `"${question.text}"`;
+	const where =
+		question?.entry === undefined ? "read the thread" : `${toolName("message")} with \`entry: ${question.entry}\``;
+	const start = question === undefined || question.text === "" ? "" : `"${question.text}…" `;
+	return `${start}(not known whole here; before you act on this: ${where})`;
+}
+
 /** How a question of the thread's was settled, as a line: who, the question itself, and the answer. */
 export function settledLine(settled: {
 	readonly entry: number;
 	readonly names: readonly string[];
-	readonly question: Pick<Question, "text" | "cut"> | undefined;
+	readonly question: Quotable | undefined;
 	readonly status: "resolved" | "declined" | "expired";
 	readonly answer: string | undefined;
 }): string {
 	const { entry, names, question, status, answer } = settled;
 	const who = names.length === 0 ? "A person" : names.join(", ");
-	const asked =
-		question === undefined || question.text === ""
-			? " (its words are not known here: read the thread before you act on this)"
-			: ` "${question.text}"${question.cut ? " (only its start is known here: read the thread before you act on this)" : ""}`;
+	const asked = ` ${quoted(question)}`;
 	if (status === "expired") return `- [${entry}] Nobody answered the thread's question in time:${asked}`;
 	if (status === "declined") return `- [${entry}] ${who} declined to answer the thread's question${asked}`;
 	return `- [${entry}] ${who} answered the thread's question${asked}: ${answer ?? ""}`;

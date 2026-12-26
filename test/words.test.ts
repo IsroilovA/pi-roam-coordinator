@@ -74,11 +74,11 @@ describe("what people said", () => {
 		const settled = { entry: 5, names: [], status: "resolved", answer: "Yes" } as const;
 		assert.match(
 			settledLine({ ...settled, question: undefined }),
-			/^- \[5\] A person answered .*read the thread before.*: Yes$/,
+			/^- \[5\] A person answered .*before you act on this: read the thread\): Yes$/,
 		);
 		assert.match(
 			settledLine({ ...settled, question: { text: "May I del", cut: true } }),
-			/"May I del" \(only its start/,
+			/"May I del…" \(not known whole here/,
 		);
 	});
 

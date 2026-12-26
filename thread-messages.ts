@@ -15,7 +15,7 @@ import { conversationId } from "@earendil-works/pi-roam/v1/harness";
 import type { Conversation, EntryId } from "@earendil-works/pi-roam/v1/worker";
 import { SessionHarness, SessionSettings } from "@earendil-works/pi-roam/v1/worker/harness";
 import type { ThreadWords } from "./contract.ts";
-import { spokenIn, wordsOf } from "./history.ts";
+import { type Source, spokenIn, wholeOf } from "./history.ts";
 import { ThreadMessages } from "./own.ts";
 import { cut } from "./words.ts";
 
@@ -29,8 +29,8 @@ const TEXT_PART = 50_000;
 /** How many entries one read takes. */
 const PAGE = 100;
 
-/** Serves `ThreadMessages` on a session's worker `host`. */
-export function serveThreadMessages(host: FacetHost<PiRoamPrincipal>): void {
+/** Serves `ThreadMessages` on a session's worker `host`; `whole` as `Source` has it. */
+export function serveThreadMessages(host: FacetHost<PiRoamPrincipal>, whole: Source["whole"]): void {
 	host.serve(
 		ThreadMessages,
 		(_params, _principal, _admitted, self) => {
@@ -44,11 +44,11 @@ export function serveThreadMessages(host: FacetHost<PiRoamPrincipal>): void {
 				return found;
 			};
 			return {
-				since: async ({ after }, ctx) => messagesAfter(await main(ctx), after ?? 0, ctx),
+				since: async ({ after }, ctx) => messagesAfter(await main(ctx), after ?? 0, whole, ctx),
 				text: async ({ entry, from = 0 }, ctx) => {
 					const [found] = await entriesFrom(await main(ctx), entry, 1, ctx);
 					if (found?.id !== entry) throw invalid("args", `coordinator: no message ${entry} in that thread`);
-					const text = wordsOf(found);
+					const text = wholeOf(found);
 					const part = text.slice(from, from + TEXT_PART);
 					return { text: part, more: Math.max(0, text.length - from - part.length) };
 				},
@@ -62,12 +62,18 @@ const SERVER: Admission<Record<string, never>> = allow({});
 const NOT_SERVER: Admission<never> = deny("coordinator: a thread's messages are read by the server only");
 
 /** What was said in `conversation` after entry `after`, in one answer's bounds. */
-async function messagesAfter(conversation: Conversation, after: number, ctx: Context): Promise<ThreadWords> {
+async function messagesAfter(
+	conversation: Conversation,
+	after: number,
+	whole: Source["whole"],
+	ctx: Context,
+): Promise<ThreadWords> {
+	const back: Source["back"] = (last, limit) => entriesOf(conversation, { maxEntryId: last as EntryId }, limit, ctx);
 	const messages: ThreadWords["messages"][number][] = [];
 	for (let from = after + 1; ; ) {
 		const entries = await entriesFrom(conversation, from, PAGE, ctx);
 		for (const entry of entries) {
-			const spoken = spokenIn(entry);
+			const spoken = await spokenIn(entry, { back, whole });
 			if (spoken === undefined) continue;
 			if (messages.length === MESSAGES_MAX) return { messages, more: true };
 			const text = cut(spoken.text, MESSAGE_PART);
@@ -79,11 +85,21 @@ async function messagesAfter(conversation: Conversation, after: number, ctx: Con
 }
 
 /** Up to `limit` entries of `conversation` from entry `from` on, the oldest first. */
-async function entriesFrom(conversation: Conversation, from: number, limit: number, ctx: Context) {
-	return conversation.commit(async (tx) => {
-		// Cast: an entry's id is its number.
-		const minEntryId = from as EntryId;
-		const query = { conversationId: conversation.id, minEntryId, order: "ascending" } as const;
-		return (await tx.scanEntries(query, limit)).items;
-	}, ctx);
+function entriesFrom(conversation: Conversation, from: number, limit: number, ctx: Context) {
+	return entriesOf(conversation, { minEntryId: from as EntryId }, limit, ctx);
+}
+
+/** Up to `limit` entries of `conversation`: from one on, or back from one. (Casts above: an entry's id is its number.) */
+async function entriesOf(
+	conversation: Conversation,
+	bound: { readonly minEntryId: EntryId } | { readonly maxEntryId: EntryId },
+	limit: number,
+	ctx: Context,
+) {
+	const query = {
+		conversationId: conversation.id,
+		...bound,
+		order: "minEntryId" in bound ? "ascending" : "descending",
+	} as const;
+	return conversation.commit(async (tx) => (await tx.scanEntries(query, limit)).items, ctx);
 }

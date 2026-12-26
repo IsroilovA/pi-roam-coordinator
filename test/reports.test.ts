@@ -99,7 +99,8 @@ async function eventually(test: () => Promise<boolean>, what: string): Promise<v
 
 /** One sweep, as each minute has one. */
 function sweeping(): Promise<void> {
-	return world.t.host.root((ctx) => sweep(world.t.host, new Turns(), ctx), context);
+	const looks = { workers: () => world.t.workers(context), started: new Map() };
+	return world.t.host.root((ctx) => sweep(world.t.host, new Turns(), looks, ctx), context);
 }
 
 /** How many reports of a finished run the coordinator has read. */
@@ -164,6 +165,14 @@ function pending({ coordinator }: Tea): Promise<number> {
 	return world.t.host.root(async (ctx) => {
 		const { reports } = await ctx.get(CoordinatorStore, {});
 		return (await reports.ofCoordinator.page({ coordinator }, 100, ctx)).items.length;
+	}, context);
+}
+
+/** Sets up to when thread `session` was seen. */
+function seenUpTo({ coordinator }: Tea, session: SessionId, at: number): Promise<unknown> {
+	return world.t.host.root(async (ctx) => {
+		const store = await ctx.get(CoordinatorStore, {});
+		return store.setThread({ coordinator, session, touchedAt: epochOf(at) }, ctx);
 	}, context);
 }
 
@@ -232,6 +241,42 @@ describe("a report", () => {
 		await setPrivate(thread, false);
 		await sweeping();
 		await heardAt(tea);
+	});
+
+	it("stays when its thread is made Private while the coordinator's session still starts", async () => {
+		const model = await modelAnswering(world, ["The note is written."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model });
+		await giveTo(thread);
+		await eventually(async () => (await pending(tea)) === 1, "the report kept");
+		await setPrivate(thread, true);
+		await sleep(3_000, context);
+		assert.equal(await pending(tea), 1);
+		assert.equal(await reportsHeard(tea), 0);
+		await setPrivate(thread, false);
+		await sweeping();
+		await heardAt(tea);
+	});
+
+	it("goes in the order things happened, a gap before the work after it", async () => {
+		const model = await modelAnswering(world, ["Unseen.", "The note is written."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const first = await newSession(world, tea.place, "Green tea", { model });
+		await tellAs(tea, first, "Write the note");
+		await saidIn(world, tea.session, (text) => text.includes("Unseen."), "the first report");
+		const archive = (archived: boolean) =>
+			moving(world, tea.place, (at, ctx) => at.archiveWorkspace({ workspace: tea.session, archived }, ctx));
+		await archive(true);
+		await seenUpTo(tea, first, 1);
+		await agedSweep();
+		assert.equal(await pending(tea), 1);
+		await giveTo(first);
+		await answeredBy(first);
+		await eventually(async () => (await pending(tea)) === 2, "both kept");
+		await archive(false);
+		await sweeping();
+		const heard = await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the last");
+		assert.match(heard, /did something unseen[\s\S]*The note is written\./);
 	});
 
 	it("is kept through a Stop of the coordinator it waited for", async () => {
@@ -361,6 +406,7 @@ describe("what happened unseen", () => {
 		await answeredBy(thread);
 		await switchPlugin(world, true);
 		await missedAt(tea);
+		await notesOf(world, world.owner, tea, ([note]) => note?.line === "The note is written.", "its line");
 	});
 
 	it("is told of the first work given to a thread a person made", async () => {
@@ -387,6 +433,78 @@ describe("what happened unseen", () => {
 		await saidIn(world, thread, (text) => /assistant: (x|Only)/.test(text), "the direct answer");
 		await switchPlugin(world, true);
 		assert.doesNotMatch(await missedAt(tea), /assistant: x|Only to you/);
+	});
+
+	it("names the question a person answered unseen, asked before or meanwhile", async () => {
+		const ask = (question: string) =>
+			script(`return await tools.pi__things__workspace__ask({ question: '${question}', choices: ['Yes', 'No'] });`);
+		const long = `Remove the copies? ${"They are old. ".repeat(20)}`;
+		const model = await modelAnswering(world, [
+			ask("Keep the original?"),
+			"Asked.",
+			ask(long),
+			"Asked again.",
+			"Done.",
+		]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model });
+		const answer = async (text: string, before?: string) => {
+			let asked: string | undefined;
+			await eventually(async () => {
+				asked = (await questionsFor(world, world.owner)).find(({ request }) => request !== before)?.request;
+				return asked !== undefined;
+			}, "a question");
+			await as(world, world.owner, async (ctx) => {
+				const request = asked as Parameters<typeof ctx.get<typeof Request>>[1]["request"];
+				await withTicks(await ctx.get(Request, { request }), "respond")!.answer({ answer: { text } }, ctx);
+			});
+			return asked;
+		};
+		await tellAs(tea, thread, "Clean up");
+		await saidIn(world, thread, (text) => text.includes("Asked."), "the question");
+		await switchPlugin(world, false);
+		const first = await answer("Yes");
+		await saidIn(world, thread, (text) => text.includes("Asked again."), "the next question");
+		await answer("No", first);
+		await saidIn(world, thread, (text) => text.includes("Done."), "the end");
+		await switchPlugin(world, true);
+		await missedAt(tea);
+		const { messages } = await coordinatingAs(tea, (ref, ctx) => ref.messages({ thread }, ctx));
+		const texts = messages.map(({ text }) => text).join("\n");
+		assert.match(texts, /the question "Keep the original\? \[Yes \/ No\]" was answered: Yes/);
+		assert.match(texts, /the question "Remove the copies\? [^\n]*not known whole[^\n]*was answered: No/);
+		const entry = Number(/"Remove[^\n]*`entry: (\d+)`\) was answered/.exec(texts)?.[1]);
+		const { text } = await coordinatingAs(tea, (ref, ctx) => ref.message({ thread, entry }, ctx));
+		assert.ok(text.includes(long), text);
+	});
+
+	it("is told of a thread whose worker died as it worked, and which holds no place for ever", async () => {
+		const { tea, thread } = await atWork();
+		const worker = (await world.t.workers(context))[thread];
+		assert.ok(worker !== undefined && "pid" in worker);
+		process.kill(worker.pid, "SIGKILL");
+		await eventually(async () => {
+			const now = (await world.t.workers(context))[thread];
+			return now === undefined || now.status === "failed";
+		}, "the worker gone");
+		await agedSweep();
+		await eventually(async () => {
+			await agedSweep();
+			return !(await coordinatingAs(tea, (ref, ctx) => ref.look({}, ctx))).threads.some(
+				({ state }) => state === "working",
+			);
+		}, "the place free again");
+		await saidIn(world, tea.session, (text) => /Thread "Green tea"/.test(text), "a word of it");
+	});
+
+	it("is said once after an update from a version that didn't note what it saw", async () => {
+		const model = await modelAnswering(world, ["Unseen."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model });
+		await say(world, thread, "Do not publish");
+		await notesOf(world, world.owner, tea, ([note]) => note?.line === "Unseen.", "its line");
+		await seenUpTo(tea, thread, 0);
+		await missedAt(tea);
 	});
 
 	it("is told at the next run already, before that run's report", async () => {
@@ -475,6 +593,52 @@ describe("the limit", () => {
 		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
 		assert.match(heard, /"Green tea" was stopped\. There is room for another thread now/);
+	});
+
+	it("still says that there is room after a report that made none", async () => {
+		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
+		const quick = await modelAnswering(world, ["Aside done."]);
+		const tea = await coordinatorAnswering(world, [
+			starting("Green tea", slow),
+			"Started.",
+			starting("Black tea", quick),
+			"No room.",
+			"Heard the aside.",
+			"Good to know.",
+		]);
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
+		);
+		await say(world, tea.session, "Write about green tea");
+		await saidIn(world, tea.session, (text) => text.includes("Started."), "the start");
+		const thread = await threadNamed(tea, "Green tea");
+		await say(world, tea.session, "Now black tea");
+		await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
+		await giveTo(await newSession(world, tea.place, "Aside", { model: quick }));
+		await saidIn(world, tea.session, (text) => text.includes("Heard the aside."), "the other report");
+		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
+		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
+		assert.match(heard, /There is room for another thread now/);
+	});
+
+	it("reminds at the next sweep when a report made room and the coordinator started nothing", async () => {
+		const tea = await coordinatorAnswering(world, ["Heard.", "Good to know."]);
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
+		);
+		// Work that outlasts the moment a start waits for room.
+		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 8" }), "The note is written."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model: slow });
+		await giveTo(thread);
+		await saidIn(world, thread, (text) => text.includes("sleep 8"), "the thread at work");
+		await assert.rejects(
+			coordinatingAs(tea, (ref, ctx) => ref.start({ title: "Black tea", brief: "Write it" }, ctx)),
+			/as many threads work here/,
+		);
+		await answeredBy(thread);
+		await saidIn(world, tea.session, (text) => text.includes("finished a run"), "the report");
+		await sweeping();
+		await saidIn(world, tea.session, (text) => text.includes("There is room for another thread now"), "the note");
 	});
 
 	it("counts a thread whose own agent is done while a subagent of its still works", async () => {

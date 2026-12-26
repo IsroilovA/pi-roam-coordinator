@@ -46,8 +46,7 @@ function asCoordinator<T>(
 ): Promise<T> {
 	return acting.host().root(async (root) => {
 		const own = await ownOf(acting, root);
-		if (acting.caller.kind !== "agent" || acting.caller.session !== own.session || !(await isHome(own, root)))
-			throw forbidden("coordinator: only the workspace's coordinator does this");
+		await isCoordinator(acting, own, root);
 		return act(own, root);
 	}, ctx);
 }
@@ -85,7 +84,9 @@ export function start(
 			const row = { started: true, givenAt: epochNow(), line: lineOf(args.brief), touchedAt: BEFORE_ALL };
 			await store.setThread({ coordinator, session: thread, ...row }, root);
 			try {
-				await send(own, thread, briefText(args.brief, args.words), `coordinator:start:${thread}`, false, root);
+				const control = await root.get(SessionControl, { session: thread });
+				await stillHere(acting, thread, root);
+				await send(own, control, briefText(args.brief, args.words), `coordinator:start:${thread}`, false, root);
 			} catch (error) {
 				await store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
 				const why = error instanceof Error ? error.message : String(error);
@@ -112,12 +113,15 @@ export function tell(
 		async (own, root) => {
 			await threadAt(own, thread, root);
 			await needRoom(acting, own, thread, root);
+			const control = await root.get(SessionControl, { session: thread });
+			// Again after both waits: neither may have left meanwhile.
+			await stillHere(acting, thread, root);
 			const row = { resolved: false, givenAt: epochNow(), line: lineOf(message) };
 			await store.setThread(
 				{ coordinator, session: thread, ...row, ...(await seenFrom(acting, own, thread, root)) },
 				root,
 			);
-			await send(own, thread, message, `coordinator:tell:${crypto.randomUUID()}`, steer === true, root);
+			await send(own, control, message, `coordinator:tell:${crypto.randomUUID()}`, steer === true, root);
 			return null;
 		},
 		ctx,
@@ -158,7 +162,9 @@ export function answers(
 		async (own, root) => {
 			await threadAt(own, thread, root);
 			const control = await root.get(SessionControl, { session: thread });
-			return control.answer(entries === undefined ? {} : { entries }, root);
+			const answer = await control.answer(entries === undefined ? {} : { entries }, root);
+			await stillHere(acting, thread, root);
+			return answer;
 		},
 		ctx,
 	);
@@ -175,7 +181,9 @@ export function read<T>(
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
-			return act(await root.get(ThreadMessages, { session: thread }), root);
+			const words = await act(await root.get(ThreadMessages, { session: thread }), root);
+			await stillHere(acting, thread, root);
+			return words;
 		},
 		ctx,
 	);
@@ -255,7 +263,11 @@ export function resolve(
  */
 async function needRoom(acting: Acting, own: Own, thread: SessionId | undefined, root: Ctx<PiRoamPrincipal>) {
 	const { store, coordinator } = acting;
-	if (await hasRoom(acting, own, thread, root)) return;
+	if (await hasRoom(acting, own, thread, root)) {
+		// It is at what was refused, or past it: nothing left to remind it of.
+		await store.toldRoom({ coordinator, refusedAt: own.refusedAt }, root);
+		return;
+	}
 	await store.set({ coordinator, refusedAt: epochNow() }, root);
 	throw invalid(
 		"args",
@@ -296,27 +308,33 @@ async function threadAt(own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>)
 		);
 }
 
+/** Refuses once the coordinator's session or thread `thread` left: asked again when a wait, as for a worker, is over. */
+async function stillHere(acting: Acting, thread: SessionId, root: Ctx<PiRoamPrincipal>): Promise<void> {
+	const own = await ownOf(acting, root);
+	await isCoordinator(acting, own, root);
+	await threadAt(own, thread, root);
+}
+
+/** Refuses any caller but the coordinator, in its workspace. */
+async function isCoordinator({ caller }: Acting, own: Own, root: Ctx<PiRoamPrincipal>): Promise<void> {
+	if (caller.kind !== "agent" || caller.session !== own.session || !(await isHome(own, root)))
+		throw forbidden("coordinator: only the workspace's coordinator does this");
+}
+
 /** The refusal of a session that is no thread. */
 function notThread(thread: SessionId) {
 	return invalid("args", `coordinator: ${thread} is no thread of this workspace (look lists them)`);
 }
 
-/** Sends `text` to `thread` as the coordinator's agent. */
+/** Sends `text` to a thread, by its `control`, as the coordinator's agent. */
 async function send(
 	own: Own,
-	thread: SessionId,
+	control: Reference<typeof SessionControl>,
 	text: string,
 	requestId: string,
 	steer: boolean,
 	root: Ctx<PiRoamPrincipal>,
 ): Promise<void> {
-	await (await root.get(SessionControl, { session: thread })).send(
-		{
-			text,
-			author: { kind: "agent", session: own.session, name: "Coordinator" },
-			requestId,
-			whenBusy: steer ? "steer" : "followUp",
-		},
-		root,
-	);
+	const author = { kind: "agent", session: own.session, name: "Coordinator" } as const;
+	await control.send({ text, author, requestId, whenBusy: steer ? "steer" : "followUp" }, root);
 }
