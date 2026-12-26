@@ -18,7 +18,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { CoordinatorId } from "./contract.ts";
-import type { CoordinatorStore, StoredCoordinator, StoredThread } from "./store.ts";
+import type { CoordinatorStore, NotedThread, StoredCoordinator } from "./store.ts";
 import type { Turns } from "./turns.ts";
 
 /** A Coordinator as the server knows it: its id, the store it is kept in, and the turns its work takes. */
@@ -55,7 +55,7 @@ export async function isHome({ place, session }: Own, root: Ctx<PiRoamPrincipal>
 	return session !== "" && (await placed(session, root))?.parent === place;
 }
 
-/** A session right below the workspace: its name, whether it is Private, its run and its last activity. */
+/** A session right below the workspace: its name, whether it is Private, its run and when something was last said. */
 export type Live = {
 	readonly session: SessionId;
 	readonly name: string;
@@ -93,8 +93,8 @@ export async function rowsOf(
 	{ store, coordinator }: Known,
 	sessions: readonly SessionId[],
 	root: Ctx<PiRoamPrincipal>,
-): Promise<ReadonlyMap<SessionId, StoredThread>> {
-	const rows = new Map<SessionId, StoredThread>();
+): Promise<ReadonlyMap<SessionId, NotedThread>> {
+	const rows = new Map<SessionId, NotedThread>();
 	for (let from = 0; from < sessions.length; from += ROWS) {
 		const args = { coordinator, sessions: sessions.slice(from, from + ROWS) };
 		for (const row of (await store.threads.of.page(args, ROWS, root)).items) rows.set(row.session, row);

@@ -60,21 +60,21 @@ describe("a report", () => {
 		const question = { text: "Which language?", cut: false };
 		const said = saidText("", [
 			wroteLine({ name: "Ann", text: "In blue", entry: 3, left: 0 }),
-			settledLine({ names: ["Badlogic"], question, status: "resolved", answer: "Italian" }),
+			settledLine({ entry: 5, names: ["Badlogic"], question, status: "resolved", answer: "Italian" }),
 		]);
 		assert.match(
 			reportText({ ...TEA, outcome: "answered", text: "Done.", said, made: [] }),
-			/recorded it[^\n]*\n- Ann wrote: In blue\n- Badlogic answered the thread's question "Which language\?": Italian$/,
+			/recorded it[^\n]*\n- \[3\] Ann wrote: In blue\n- \[5\] Badlogic answered the thread's question "Which language\?": Italian$/,
 		);
 	});
 });
 
 describe("what people said", () => {
 	it("says to read the thread first where the question isn't known whole", () => {
-		const settled = { names: [], status: "resolved", answer: "Yes" } as const;
+		const settled = { entry: 5, names: [], status: "resolved", answer: "Yes" } as const;
 		assert.match(
 			settledLine({ ...settled, question: undefined }),
-			/^- A person answered .*read the thread before.*: Yes$/,
+			/^- \[5\] A person answered .*read the thread before.*: Yes$/,
 		);
 		assert.match(
 			settledLine({ ...settled, question: { text: "May I del", cut: true } }),
@@ -84,17 +84,32 @@ describe("what people said", () => {
 
 	it("tells a declined and an unanswered question apart from an answer", () => {
 		const question = { text: "Delete it?", cut: false };
-		assert.match(settledLine({ names: ["Ann"], question, status: "declined", answer: undefined }), /^- Ann declined/);
-		assert.match(settledLine({ names: [], question, status: "expired", answer: undefined }), /^- Nobody answered/);
+		assert.match(
+			settledLine({ entry: 5, names: ["Ann"], question, status: "declined", answer: undefined }),
+			/^- \[5\] Ann declined/,
+		);
+		assert.match(
+			settledLine({ entry: 5, names: [], question, status: "expired", answer: undefined }),
+			/^- \[5\] Nobody answered/,
+		);
 	});
 
 	it("keeps the start and the end of a message too long to repeat, and says how to read it whole", () => {
 		const { text, left } = keepEnds(`${"a".repeat(60)}${"b".repeat(60)}`, 40);
 		assert.equal(left, 80);
 		assert.match(text, /^a{20}\n\[… 80 characters left out …\]\nb{20}$/);
+		assert.match(wroteLine({ name: "Ann", text, entry: 7, left }), /read it whole: \S+__message with `entry: 7`/);
+	});
+
+	it("names where to read the oldest of it when it is too much to repeat", () => {
+		const line = (entry: number, text: string) => wroteLine({ name: "Ann", text, entry, left: 0 });
+		let said = saidText("", [line(7, "Do not publish")]);
+		for (let entry = 10; entry < 80; entry += 1) said = saidText(said, [line(entry, "tea ".repeat(500))]);
+		assert.ok(said.length < 101_000);
 		assert.match(
-			wroteLine({ name: "Ann", text, entry: 7, left }),
-			/Read it whole before you act on it: \S+__read with entry 7/,
+			said,
+			/^- \(Left out here, the oldest: \S+__read with `after: 6` before you act on this\.\)\n- \[\d+\] Ann/,
 		);
+		assert.match(said, /\n- \[79\] Ann wrote/);
 	});
 });

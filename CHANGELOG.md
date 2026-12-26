@@ -4,12 +4,15 @@
 
 - The coordinator is told when there is room again for work it was refused.
 - **Coordinator tools** in a place's settings: whether agents there may make coordinators.
-- The coordinator can read a long message of a person's in a thread whole.
+- The coordinator can read what was said in a thread, and a long message whole.
 
 ### Changed
 
-- Reports are read off each thread's own history and kept until the coordinator has them: none is lost, doubled or sent
-  to another place, also when the plugin is switched off or updated while threads work.
+- A report is kept until the coordinator has it: once per run, never sent to another place, and not lost when someone
+  stops the coordinator.
+- When something happened in a thread unseen (the plugin was off, the thread was elsewhere), the coordinator is told in
+  one line when, and reads the thread before it acts.
+- The coordinator starts every piece of work at once instead of holding some back by itself.
 - A report names the question a person answered, whole, with its choices.
 - A thread the coordinator started counts for the limit while Private, and so does one with only a subagent at work.
 

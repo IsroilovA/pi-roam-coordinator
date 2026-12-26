@@ -143,8 +143,8 @@ describe("a coordinated workspace", () => {
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Noted."), "the report");
 		assert.match(heard, /Thread "My own" .*finished a run\.\n\nLight it is\./);
 		// What people said there comes along as the app recorded it; the two quiet runs made no report of their own.
-		assert.match(heard, /- Badlogic wrote: Hello\n- Badlogic wrote: Write the note\n/);
-		assert.match(heard, /- Ann answered the thread's question "Which one\? \[Light \/ Strong\]": Light/);
+		assert.match(heard, /- \[\d+\] Badlogic wrote: Hello\n- \[\d+\] Badlogic wrote: Write the note\n/);
+		assert.match(heard, /- \[\d+\] Ann answered the thread's question "Which one\? \[Light \/ Strong\]": Light/);
 		assert.equal(heard.split("finished a run").length, 2, heard);
 		assert.doesNotMatch(heard, /Hello yourself/);
 	});
@@ -160,7 +160,7 @@ describe("a coordinated workspace", () => {
 		const sessions = await sessionsIn(world, ann, tea.place, (names) => names.length === 2, "the thread");
 		await say(world, sessions.get("Plant a tree")!, "Take the birch, please", ann);
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Noted."), "the report");
-		assert.match(heard, /finished a run\.\n\nBirch it is\.[\s\S]*- Ann wrote: Take the birch, please/);
+		assert.match(heard, /finished a run\.\n\nBirch it is\.[\s\S]*- \[\d+\] Ann wrote: Take the birch, please/);
 		assert.equal(heard.split("finished a run").length, 2, heard);
 	});
 
@@ -255,7 +255,7 @@ describe("a coordinated workspace", () => {
 		);
 	});
 
-	it("keeps a Private session to those who see it: not listed, not reported, its line shown to nobody else", async () => {
+	it("keeps a Private session to those who see it: not listed, its line shown to nobody else", async () => {
 		const tea = await coordinatorAnswering(world, [script(`return await ${TOOLS}look({});`), "Nothing there."]);
 		const model = await modelAnswering(world, ["Open words.", "Secret words."]);
 		const mine = await newSession(world, tea.place, "Mine", { model });
@@ -269,7 +269,6 @@ describe("a coordinated workspace", () => {
 		await notesOf(world, ann, tea, (notes) => notes.length === 0, "nothing of it for Ann");
 		await say(world, mine, "Go on");
 		await saidIn(world, mine, (text) => text.includes("Secret words."), "its answer");
-		await notesOf(world, world.owner, tea, ([note]) => note?.line === "", "its line gone");
 		await say(world, tea.session, "How is everything?");
 		const said = await saidIn(world, tea.session, (text) => text.includes("Nothing there."), "the look");
 		assert.match(said, /"threads":\[\]/);

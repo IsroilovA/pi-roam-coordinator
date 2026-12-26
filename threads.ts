@@ -14,6 +14,7 @@ import {
 	invalid,
 	NO_TIME,
 	type PiRoamPrincipal,
+	type Reference,
 	type SessionId,
 	sessionOf,
 	sleep,
@@ -23,9 +24,9 @@ import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
 import type { ThreadLook } from "./contract.ts";
 import { MAKER } from "./maker.ts";
-import { ThreadHistory } from "./own.ts";
-import { isHome, type Known, type Own, ownOf, placed, standing } from "./standing.ts";
-import { briefText, cut, lineOf } from "./words.ts";
+import { ThreadMessages } from "./own.ts";
+import { isHome, type Known, type Own, ownOf, placed, rowsOf, sessionsAt, standing } from "./standing.ts";
+import { BEFORE_ALL, briefText, lineOf } from "./words.ts";
 
 /** What acting for a Coordinator needs: it, the server's host and who calls. */
 export type Acting = Known & {
@@ -35,10 +36,7 @@ export type Acting = Known & {
 
 /** How long a start at the limit waits for a thread that just ended to be shown as done, and how often it looks. */
 const SETTLE_MS = 3_000;
-const SETTLE_STEP_MS = 100;
-
-/** The most of people's words `look` shows of a thread: the reports carry them whole. */
-const SAID_SHOWN = 1_000;
+const SETTLE_STEP_MS = 250;
 
 /** Runs `act` as the server for the coordinator's own session, in its workspace; refused for any other caller. */
 function asCoordinator<T>(
@@ -84,8 +82,7 @@ export function start(
 			const make = { workspace: own.place, name: args.title, input, by: MAKER };
 			const { workspace } = await makeWorkspace(await root.get(Things, {}), SessionWorkspace, make, root);
 			const thread = sessionOf(workspace);
-			// Its whole history is this workspace's: taken from its start.
-			const row = { started: true, givenAt: epochNow(), line: lineOf(args.brief), taken: 0 };
+			const row = { started: true, givenAt: epochNow(), line: lineOf(args.brief), touchedAt: BEFORE_ALL };
 			await store.setThread({ coordinator, session: thread, ...row }, root);
 			try {
 				await send(own, thread, briefText(args.brief, args.words), `coordinator:start:${thread}`, false, root);
@@ -116,12 +113,26 @@ export function tell(
 			await threadAt(own, thread, root);
 			await needRoom(acting, own, thread, root);
 			const row = { resolved: false, givenAt: epochNow(), line: lineOf(message) };
-			await store.setThread({ coordinator, session: thread, ...row }, root);
+			await store.setThread(
+				{ coordinator, session: thread, ...row, ...(await seenFrom(acting, own, thread, root)) },
+				root,
+			);
 			await send(own, thread, message, `coordinator:tell:${crypto.randomUUID()}`, steer === true, root);
 			return null;
 		},
 		ctx,
 	);
+}
+
+/**
+ * From when on a thread is followed that gets its first work: what it did before isn't the coordinator's, but should
+ * the end of this be missed, that is noticed. Nothing for one followed already.
+ */
+async function seenFrom(known: Known, own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>) {
+	const row = (await rowsOf(known, [thread], root)).get(thread);
+	if (row !== undefined && row.touchedAt !== NO_TIME) return {};
+	const live = (await sessionsAt(own, root)).find(({ session }) => session === thread);
+	return { touchedAt: live?.touchedAt ?? BEFORE_ALL };
 }
 
 /** Stops what a thread does now. */
@@ -153,17 +164,18 @@ export function answers(
 	);
 }
 
-/** A message in a thread whole, from character `from` on. */
-export function message(
+/** What was said in a thread, or one message of it whole. */
+export function read<T>(
 	acting: Acting,
-	{ thread, entry, from }: { readonly thread: SessionId; readonly entry: number; readonly from?: number },
+	thread: SessionId,
+	act: (messages: Reference<typeof ThreadMessages>, root: Ctx<PiRoamPrincipal>) => Promise<T>,
 	ctx: Ctx<PiRoamPrincipal>,
-): Promise<{ text: string; more: number }> {
+): Promise<T> {
 	return asCoordinator(
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
-			return (await root.get(ThreadHistory, { session: thread })).text({ entry, from: from ?? 0 }, root);
+			return act(await root.get(ThreadMessages, { session: thread }), root);
 		},
 		ctx,
 	);
@@ -186,7 +198,6 @@ export function look(
 						name,
 						state: working.has(session) ? "working" : row?.asking === true ? "asking" : stateOf(summary),
 						line: row?.line ?? "",
-						said: cut(row?.said ?? "", SAID_SHOWN),
 						resolved: row?.resolved ?? false,
 						startedBy: row?.started === true ? "coordinator" : "person",
 						lastActivityAt: touchedAt,

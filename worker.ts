@@ -1,10 +1,10 @@
 // The coordinator plugin on a session's worker: a part on the Coordinator of the workspace the session is in (the nearest
 // one held, living right above the session). It gives the coordinator's own session the thread tools (`tools.ts`), any
 // other session there the tool noting where it stands, each its prompt section (`prompts.ts`), and tells the server
-// when a run of the main conversation ended; what came of it the server reads itself (`thread-history.ts`).
+// when a run of the main conversation ended; as it reads it off the conversation (`run-end.ts`).
 //
 // A session elsewhere (also one in a place below the Coordinator's) gets nothing of that, and so do subagents: they
-// work for their session's main agent. One someone made Private is told where it is; nothing of what it does is read. Every
+// work for their session's main agent. One someone made Private is told where it is; its reports wait until it is shared. Every
 // session whose place allows it gets the tool that makes a coordinator (`make-tool.ts`).
 
 import { agentKind, agentTool, defineFacet, sessionOf, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
@@ -24,8 +24,10 @@ import {
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
-import { serveThreadHistory } from "./thread-history.ts";
+import { runEnded } from "./run-end.ts";
+import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, noteTool } from "./tools.ts";
+import { Turns } from "./turns.ts";
 
 type HeldCoordinator = HeldThing<typeof CoordinatorKind>;
 
@@ -42,9 +44,12 @@ const ASK = agentTool(Workspace.name, "ask");
 const QUESTIONS_MAX = 50;
 
 export default defineFacet((host, self) => {
+	/** Runs are told in the order they ended. */
+	const turns = new Turns();
 	/** The whole arguments of the calls that asked a person something, by the call: the history cuts long ones. */
 	const questions = new Map<string, string>();
-	serveThreadHistory(host, (call) => questions.get(call));
+	const whole = (call: string) => questions.get(call);
+	serveThreadMessages(host);
 	const asked = hook(ToolTask, {
 		beforeTool: (call) => {
 			if (call.name !== ASK) return undefined;
@@ -68,14 +73,19 @@ export default defineFacet((host, self) => {
 	});
 	thingHarness(self, CoordinatorKind, (things, objects) => {
 		const held = things.at(-1);
-		return held === undefined || held.depth !== 1 ? {} : partOf(held, objects, asked);
+		return held === undefined || held.depth !== 1
+			? {}
+			: partOf(held, objects, asked, ending(held, objects, whole, turns));
 	});
 });
 
-type Asked = NonNullable<HarnessPart["hooks"]>[number];
+type Hook = NonNullable<HarnessPart["hooks"]>[number];
 
-/** What a session right below the Coordinator `held` gets, by its role there; `asked` remembers a thread's questions. */
-function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Asked): HarnessPart {
+/**
+ * What a session right below the Coordinator `held` gets, by its role there; `asked` remembers a thread's questions,
+ * `ending` tells of its runs.
+ */
+function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Hook, ending: Hook): HarnessPart {
 	const session = withTicks(held.ref, "read")?.session;
 	// Not read yet, or taken away: nothing until the grant gives it.
 	if (session === undefined) return {};
@@ -89,15 +99,15 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Asked): H
 		case "none":
 			return { again };
 		case "private":
-			// Its runs' ends too: the server reads nothing of it and lets go of what it kept.
-			return { again, prompt: [sectionOf(held, objects)], hooks: [ending(held, objects)] };
+			// Its runs too: the coordinator hears of them once the session is shared again.
+			return { again, prompt: [sectionOf(held, objects)], hooks: [asked, ending] };
 		case "coordinator":
 			return {
 				again,
 				description: "The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve.",
 				tools: coordinatorTools(held.thing),
 				prompt: [sectionOf(held, objects)],
-				hooks: [ending(held, objects)],
+				hooks: [ending],
 			};
 		case "thread":
 			return {
@@ -105,7 +115,7 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Asked): H
 				description: "The workspace's coordinator: note in one line where your work stands.",
 				tools: [noteTool(held.thing)],
 				prompt: [sectionOf(held, objects)],
-				hooks: [asked, ending(held, objects)],
+				hooks: [asked, ending],
 			};
 	}
 }
@@ -136,7 +146,7 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 				case "private":
 					return privateText({ goal });
 				case "coordinator":
-					return coordinatorText({ goal, limit: read.limit.value ?? 1 });
+					return coordinatorText({ goal });
 				case "thread":
 					return threadText({ goal });
 			}
@@ -144,19 +154,25 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 	};
 }
 
-/** Tells the server that a run of the session's main conversation ended. */
-function ending(held: HeldCoordinator, objects: SessionObjects) {
+/** Tells the server of each run of the session's main conversation as it ends. */
+function ending(
+	held: HeldCoordinator,
+	objects: SessionObjects,
+	whole: (call: string) => string | undefined,
+	turns: Turns,
+): Hook {
 	return hook(GenerationTask, {
-		onRunEnd: async ({ first }, api, context) => {
+		onRunEnd: async (end, api, context) => {
 			if (!isMain(api.conversationId, objects)) return;
-			await chord(
-				async (ctx) =>
-					(await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ended(
-						first === undefined ? {} : { from: first },
-						ctx,
-					),
-				context,
-			);
+			const reading = runEnded(end, api, whole, context);
+			await turns.in("ended", async () => {
+				const run = await reading;
+				if (run === undefined) return;
+				await chord(
+					async (ctx) => (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ended(run, ctx),
+					context,
+				);
+			});
 		},
 	});
 }

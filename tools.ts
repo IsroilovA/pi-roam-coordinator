@@ -6,7 +6,17 @@ import { bool, type Ctx, int, obj, opt, type PiRoamPrincipal, SessionId, str } f
 import { ControlAnswer } from "@earendil-works/pi-roam/v1/sessions";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import { answered, defineTool, getThingWith, type HarnessTool } from "@earendil-works/pi-roam/v1/worker/harness";
-import { Brief, type CoordinatorId, CoordinatorKind, EntryAt, EntryText, Line, Threads } from "./contract.ts";
+import {
+	Brief,
+	type CoordinatorId,
+	CoordinatorKind,
+	EntryText,
+	Line,
+	MessagesFrom,
+	TextFrom,
+	Threads,
+	ThreadWords,
+} from "./contract.ts";
 import { toolName } from "./tool-names.ts";
 
 /** Where a thread's id comes from, as the tools' descriptions say it. */
@@ -29,7 +39,7 @@ function start(coordinator: CoordinatorId) {
 			"short name people recognize the work by; `brief` what to do, what it needs to know and what the result should " +
 			"be (it sees none of this conversation); `words` the person's own words, unchanged, only when all of what they wrote is this one thread's; leave it out when you split a message; `model` only " +
 			"when a person asked for one (ids from pi__providers__model_provider__models). Its report comes to you by " +
-			"itself when its run ends. Refused while as many threads work as the workspace allows: you hear when there is room. Answers `{ thread }`.",
+			"itself when its run ends. Refused while as many threads work as the workspace allows, and remembered: you hear when there is room. Answers `{ thread }`.",
 		parameters: obj(Brief),
 		structuredOutputSchema: obj({ thread: SessionId }),
 		scope: "main",
@@ -64,7 +74,7 @@ function reading(coordinator: CoordinatorId): readonly HarnessTool[] {
 			name: toolName("look"),
 			description:
 				"The workspace's threads as they stand, the last active first: `state` working, asking (it waits for a person's answer), idle, failed or stopped, " +
-				"`line` where each says it stands, `said` what people said in it since its last report, `resolved`, who started it (people start threads too); and `limit`, how " +
+				"`line` where each says it stands, `resolved`, who started it (people start threads too); and `limit`, how " +
 				"many may work at once, with `working`, how many do. Sessions people made Private are not among them.",
 			parameters: obj({}),
 			structuredOutputSchema: Threads,
@@ -89,10 +99,23 @@ function reading(coordinator: CoordinatorId): readonly HarnessTool[] {
 		defineTool({
 			name: toolName("read"),
 			description:
-				`A message a person wrote in a thread, whole (${THREAD_FROM}; \`entry\` from the report that left part of it ` +
-				"out), from character `from` on (0 when left out), at most 50,000 characters. Answers `{ text, more }`: `more` " +
-				"how many characters follow.",
-			parameters: EntryAt,
+				`What was said in a thread (${THREAD_FROM}), by people, agents and itself, the oldest first: \`after\` an entry ` +
+				"(from its start when left out). Answers `{ messages: [{ entry, by, text, cut }], more }`: with `more`, read " +
+				"on after the last one; `cut`: only its start.",
+			parameters: obj({ thread: SessionId, ...MessagesFrom }),
+			structuredOutputSchema: ThreadWords,
+			scope: "main",
+			replay: "safe",
+			execute: async (args, _api, context) =>
+				answered(await chord(async (ctx) => (await coordinating(coordinator, ctx)).messages(args, ctx), context)),
+		}),
+		defineTool({
+			name: toolName("message"),
+			description:
+				`One message in a thread whole (${THREAD_FROM}; \`entry\` from ${toolName("read")} or a report), from ` +
+				"character `from` on (0 when left out), at most 50,000 characters. Answers `{ text, more }`: `more` how many " +
+				"characters follow.",
+			parameters: obj({ thread: SessionId, ...TextFrom }),
 			structuredOutputSchema: EntryText,
 			scope: "main",
 			replay: "safe",

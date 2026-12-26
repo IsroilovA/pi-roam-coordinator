@@ -1,8 +1,9 @@
 // The words the server puts together: the line a thread shows from an answer, a thread's first input, and a thread's
 // report to the coordinator with what people said in it. Pure functions; English where the agents read them.
 
+import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 import { LINE_MAX, type Made, type Outcome } from "./contract.ts";
-import type { Question } from "./own.ts";
+import type { Question, Said } from "./run.ts";
 import { toolName } from "./tool-names.ts";
 
 /**
@@ -43,6 +44,13 @@ export function briefText(brief: string, words: string | undefined): string {
 	return `A person wrote:\n\n> ${quoted}\n\nOther threads do whatever else is in that. Your task is this and nothing more:\n\n${brief}`;
 }
 
+const HOW: Readonly<Record<Outcome, string>> = {
+	answered: "finished a run",
+	failed: "failed",
+	stopped: "was stopped",
+	missed: "did something unseen",
+};
+
 /** What the coordinator reads when a thread ended a run: how, its answer, and what people said in it meanwhile. */
 export function reportText(report: {
 	readonly thread: string;
@@ -53,7 +61,7 @@ export function reportText(report: {
 	readonly made: readonly Made[];
 }): string {
 	const { thread, name, outcome, text, said, made } = report;
-	const how = outcome === "answered" ? "finished a run" : outcome === "failed" ? "failed" : "was stopped";
+	const how = HOW[outcome];
 	const answer = text.trim() === "" ? "" : `\n\n${text.trim()}`;
 	const people =
 		said === ""
@@ -67,42 +75,68 @@ export function reportText(report: {
 /** The most kept of what people said in a thread between two reports. */
 const SAID_TOTAL = 100_000;
 
-/** Adds `lines` to what people said before, a line each; when it is too much the oldest go, which is said. */
+/**
+ * Adds `lines` to what people said before, a line each, named by its entry (`[12]`). When it is too much the oldest go,
+ * and a line in their place says where to read them.
+ */
 export function saidText(before: string, lines: readonly string[]): string {
 	const all = [before, ...lines].filter((line) => line !== "").join("\n");
 	if (all.length <= SAID_TOTAL) return all;
-	const kept = all.slice(all.indexOf("\n", all.length - SAID_TOTAL) + 1);
-	return `- (What people said there before this is in the thread itself: too long to repeat.)\n${kept}`;
+	const oldest = Number(/^- \[(\d+)\]/m.exec(all)?.[1] ?? 1);
+	const from = Number(/^- \(Left out[^\n]*`after: (\d+)`/.exec(all)?.[1] ?? oldest - 1);
+	const kept = all.slice(all.indexOf("\n- [", all.length - SAID_TOTAL) + 1);
+	return `- (Left out here, the oldest: ${toolName("read")} with \`after: ${from}\` before you act on this.)\n${kept}`;
 }
 
 /** A message a person wrote in a thread, as a line; one too long to repeat says how to read the rest. */
-export function wroteLine(wrote: {
-	readonly name: string;
-	readonly text: string;
-	readonly entry: number;
-	readonly left: number;
-}): string {
-	const { name, text, entry, left } = wrote;
-	const rest = left === 0 ? "" : `\n  (Read it whole before you act on it: ${toolName("read")} with entry ${entry}.)`;
-	return `- ${name} wrote: ${text}${rest}`;
+export function wroteLine({ name, text, entry, left }: Omit<Extract<Said, { kind: "wrote" }>, "kind">): string {
+	const rest =
+		left === 0 ? "" : `\n  (Before you act on it, read it whole: ${toolName("message")} with \`entry: ${entry}\`.)`;
+	return `- [${entry}] ${name} wrote: ${text}${rest}`;
+}
+
+/** What a report says of something that happened unseen: when, and where to read it. */
+export function missedText({
+	after,
+	from,
+	to,
+}: {
+	readonly after: number;
+	readonly from: EpochMs;
+	readonly to: EpochMs;
+}) {
+	const since = from === BEFORE_ALL ? `until ${timeText(to)}` : `between ${timeText(from)} and ${timeText(to)}`;
+	const where = after < 0 ? "" : ` with \`after: ${after}\``;
+	return (
+		`What happened in this thread ${since} didn't reach you: the app was off, or the thread was somewhere else. ` +
+		`Before you act on it, or say how it stands, read it: ${toolName("read")}${where}.`
+	);
+}
+
+/** Up to when a thread was seen that just began. */
+export const BEFORE_ALL: EpochMs = epochOf(1);
+
+function timeText(at: EpochMs): string {
+	return `${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
 /** How a question of the thread's was settled, as a line: who, the question itself, and the answer. */
 export function settledLine(settled: {
+	readonly entry: number;
 	readonly names: readonly string[];
 	readonly question: Pick<Question, "text" | "cut"> | undefined;
 	readonly status: "resolved" | "declined" | "expired";
 	readonly answer: string | undefined;
 }): string {
-	const { names, question, status, answer } = settled;
+	const { entry, names, question, status, answer } = settled;
 	const who = names.length === 0 ? "A person" : names.join(", ");
 	const asked =
 		question === undefined || question.text === ""
 			? " (its words are not known here: read the thread before you act on this)"
 			: ` "${question.text}"${question.cut ? " (only its start is known here: read the thread before you act on this)" : ""}`;
-	if (status === "expired") return `- Nobody answered the thread's question in time:${asked}`;
-	if (status === "declined") return `- ${who} declined to answer the thread's question${asked}`;
-	return `- ${who} answered the thread's question${asked}: ${answer ?? ""}`;
+	if (status === "expired") return `- [${entry}] Nobody answered the thread's question in time:${asked}`;
+	if (status === "declined") return `- [${entry}] ${who} declined to answer the thread's question${asked}`;
+	return `- [${entry}] ${who} answered the thread's question${asked}: ${answer ?? ""}`;
 }
 
 /** `text` whole, or its start and its end around how much is left out, with `left` that many characters. */
@@ -122,5 +156,17 @@ export function cut(text: string, max: number): string {
 		.trimEnd()}…`;
 }
 
-/** What the coordinator reads when there is room for work it was refused, and no report came to say so. */
-export const ROOM_TEXT = "There is room for another thread now: start or tell what you were refused before.";
+/** A thread that stopped working without a report, and why. */
+export type Quiet = { readonly name: string; readonly why: "stopped" | "asking" };
+
+/**
+ * What the coordinator reads when there is room for work it was refused, and no report came to say so; `quiet`: the
+ * threads that stopped working since without a report, and why.
+ */
+export function roomText(quiet: readonly Quiet[]): string {
+	const why = quiet.map(
+		({ name, why: how }) => `"${name}" ${how === "stopped" ? "was stopped" : "waits for a person's answer"}`,
+	);
+	const first = why.length === 0 ? "" : `${why.join(", ")}. `;
+	return `${first}There is room for another thread now: start or tell what you were refused before, right away.`;
+}

@@ -1,5 +1,5 @@
-// The store as version 0.1.0 left it, opened by the code of now: Coordinators and threads come along, and a thread's
-// history counts as unread from its next run on. It also holds the tables of a version before 0.1.0, which nothing
+// The store as version 0.1.0 left it, opened by the code of now: Coordinators and threads come along, and a thread
+// counts as not seen yet. It also holds the tables of a version before 0.1.0, which nothing
 // may trip over.
 
 import assert from "node:assert/strict";
@@ -107,7 +107,8 @@ it("reads the Coordinators and threads of version 0.1.0", async () => {
 				const store = await host.get(CoordinatorStore, {}, context);
 				const coordinators = await store.coordinators.all.page({}, 10, context);
 				assert.deepEqual(coordinators.items, [{ ...ROW, session: "s1", refusedAt: 0 }]);
-				const threads = await store.threads.here.page({ coordinator: COORDINATOR }, 10, context);
+				const { session } = (await store.threads.here.page({ coordinator: COORDINATOR }, 10, context)).items[0]!;
+				const threads = await store.whole.one.page({ coordinator: COORDINATOR, session }, 1, context);
 				assert.deepEqual(threads.items, [{ ...THREAD, taken: UNKNOWN, touchedAt: 0, here: true, questions: [] }]);
 			},
 		);

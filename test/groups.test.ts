@@ -27,7 +27,7 @@ function grouped(rows: readonly ThreadRow[], { resolved = [] as string[], asking
 	const of = (names: readonly string[]) =>
 		rows.filter(({ name }) => names.includes(name)).map(({ session }) => session);
 	const notes = of(resolved).map(
-		(session) => [session, { session, line: "", resolved: true, started: true, asking: false }] as const,
+		(session) => [session, { session, line: "", resolved: true, asking: false }] as const,
 	);
 	const groups = groupThreads(rows, {
 		notes: new Map(notes),
@@ -93,10 +93,7 @@ describe("the overview's groups", () => {
 		const threads = [row("resumed", { attention: "working" }), row("waits")];
 		const groups = groupThreads(threads, {
 			notes: new Map(
-				threads.map(({ session }) => [
-					session,
-					{ session, line: "I asked", resolved: false, started: true, asking: true },
-				]),
+				threads.map(({ session }) => [session, { session, line: "I asked", resolved: false, asking: true }]),
 			),
 			requests: new Map(),
 			markOf,

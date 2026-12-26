@@ -14,6 +14,7 @@ import {
 	int,
 	type KindName,
 	listOf,
+	lit,
 	method,
 	nul,
 	obj,
@@ -34,6 +35,7 @@ import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { ControlAnswer, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { Run, RunOutcome } from "./run.ts";
 
 /** The app: the coordinator's conversation beside the workspace's threads. */
 export const CoordinatorApp = coordinatorPlugin.app("app");
@@ -70,13 +72,12 @@ export const ThreadNote = obj({ session: SessionId, line: str(), resolved: bool(
 /** What the Coordinator keeps of a thread (see `ThreadNote`). */
 export type ThreadNote = Static<typeof ThreadNote>;
 
-/** A thread as the coordinator's agent sees it; `said`: what people said in it since its last report. */
+/** A thread as the coordinator's agent sees it. */
 export const ThreadLook = obj({
 	thread: SessionId,
 	name: str(),
 	state: oneOf("working", "asking", "idle", "failed", "stopped"),
 	line: str(),
-	said: str(),
 	resolved: bool(),
 	startedBy: oneOf("coordinator", "person"),
 	lastActivityAt: EpochMs,
@@ -88,8 +89,20 @@ export type ThreadLook = Static<typeof ThreadLook>;
 /** The threads as the coordinator's agent looks at them: how many may work at once, how many do, and each. */
 export const Threads = obj({ limit: int(), working: int(), threads: arr(ThreadLook) });
 
-/** A message in a thread, by the entry a report named, and where to read on. */
-export const EntryAt = obj({ thread: SessionId, entry: int({ min: 1 }), from: opt(int({ min: 0 })) });
+/** Where to read what was said in a thread on from: after an entry, or from the start. */
+export const MessagesFrom = { after: opt(int({ min: 0 })) };
+
+/** What was said in a thread, the oldest first, `cut` where only a message's start fits; `more`: read on after the last. */
+export const ThreadWords = obj({
+	messages: arr(obj({ entry: int(), by: str(), text: str(), cut: bool() })),
+	more: bool(),
+});
+
+/** What was said in a thread (see `ThreadWords`). */
+export type ThreadWords = Static<typeof ThreadWords>;
+
+/** One message by its entry, from a character on. */
+export const TextFrom = { entry: int({ min: 1 }), from: opt(int({ min: 0 })) };
 
 /** A part of a message, and how many characters follow it. */
 export const EntryText = obj({ text: str(), more: int() });
@@ -102,10 +115,10 @@ export const Brief = {
 	model: opt(ModelChoice),
 };
 
-/** How a thread's run ended, as its worker reports it. */
-export const Outcome = oneOf("answered", "failed", "stopped");
+/** What a report is of: a run and how it ended, or (`missed`) something that happened unseen. */
+export const Outcome = union([RunOutcome, lit("missed")]);
 
-/** How a thread's run ended (see `Outcome`). */
+/** What a report is of (see `Outcome`). */
 export type Outcome = Static<typeof Outcome>;
 
 /**
@@ -144,12 +157,14 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		look: method(obj({}), Threads),
 		/** A thread's newest answers. */
 		answers: method(obj({ thread: SessionId, entries: opt(int({ min: 1, max: 100 })) }), ControlAnswer),
-		/** A message in a thread whole, from character `from` on. */
-		message: method(EntryAt, EntryText),
+		/** What was said in a thread after an entry, by whom. */
+		messages: method(obj({ thread: SessionId, ...MessagesFrom }), ThreadWords),
+		/** One message in a thread whole. */
+		message: method(obj({ thread: SessionId, ...TextFrom }), EntryText),
 		/** The calling thread's own line. */
 		note: method(obj({ line: Line }), nul()),
-		/** A run of the calling session ended, `from` its first entry: its history is read for what came of it. */
-		ended: method(obj({ from: opt(int({ min: 1 })) }), nul()),
+		/** A run of the calling session ended. */
+		ended: method(Run, nul()),
 	},
 	ticks: {
 		read: {
@@ -161,7 +176,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		coordinate: {
 			label: messages.message("tickCoordinate"),
 			for: "agents",
-			gives: ["mark", "start", "tell", "stop", "look", "answers", "message"],
+			gives: ["mark", "start", "tell", "stop", "look", "answers", "messages", "message"],
 			atLeast: participant,
 		},
 		report: {

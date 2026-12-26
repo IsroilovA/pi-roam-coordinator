@@ -30,8 +30,8 @@ import {
 	WorkspaceId,
 } from "@earendil-works/pi-roam/v1";
 import { CoordinatorId, Outcome } from "./contract.ts";
-import { Question } from "./own.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { Question } from "./run.ts";
 
 /** A Coordinator as stored: `session` is `""` until it is made (columns are never optional). */
 export const StoredCoordinator = obj({
@@ -49,17 +49,11 @@ export const StoredCoordinator = obj({
 /** A Coordinator as stored (see `StoredCoordinator`). */
 export type StoredCoordinator = Static<typeof StoredCoordinator>;
 
-/** How far a thread's history was taken where that isn't known: it is new here, or was Private or elsewhere. */
+/** The last run seen of a thread none of whose runs were. */
 export const UNKNOWN = -1;
 
-/**
- * A thread as stored, of the Coordinator `coordinator`. What the list shows: `line`, `resolved`, `asking` (it waits for
- * a person's answer) and `here` (its session is right below the workspace, live). What the server needs: `started`
- * (the coordinator did), `givenAt` (work given that didn't begin yet, `NO_TIME`: none), `taken` (the last run taken from
- * its history, 0: none yet, `UNKNOWN`), `touchedAt` (its session's last activity when that was done), `said` (what
- * people said since its last report, as lines) and `questions` (those open).
- */
-const StoredThread = obj({
+/** A thread as most readers need it, small however much people said there (see `StoredThread`). */
+const NOTED = {
 	coordinator: CoordinatorId,
 	session: SessionId,
 	line: str(),
@@ -67,17 +61,31 @@ const StoredThread = obj({
 	started: bool(),
 	givenAt: EpochMs,
 	asking: bool(),
-	said: str(),
 	taken: int(),
 	touchedAt: EpochMs,
 	here: bool(),
-	questions: arr(Question),
-});
+};
+const NotedThread = obj(NOTED);
+
+/** A thread as most readers need it (see `StoredThread`). */
+export type NotedThread = Static<typeof NotedThread>;
+
+/**
+ * A thread as stored, of the Coordinator `coordinator`. What the list shows: `line`, `resolved`, `asking` (it waits for
+ * a person's answer) and `here` (its session is right below the workspace, live). What the server needs: `started`
+ * (the coordinator did), `givenAt` (work given that didn't begin yet, `NO_TIME`: none), `taken` (the last run seen,
+ * `UNKNOWN`: none), `touchedAt` (up to when it was seen, on its worker's clock, `NO_TIME`: not yet), `said` (what people
+ * said since its last report, as lines) and `questions` (those whose end wasn't seen).
+ */
+const StoredThread = obj({ ...NOTED, said: str(), questions: arr(Question) });
 
 /** A thread as stored (see `StoredThread`). */
 export type StoredThread = Static<typeof StoredThread>;
 
-/** A report not delivered yet: the run it is of, how that ended, its answer and what people said until then. */
+/**
+ * A report not delivered yet: the run it is of by its last entry (of something missed: a number of its own), how that
+ * ended, its answer and what people said until then.
+ */
 const StoredReport = obj({
 	coordinator: CoordinatorId,
 	session: SessionId,
@@ -113,7 +121,9 @@ export const CoordinatorStore = coordinatorPlugin.local("store", {
 	members: {
 		coordinators: queries(StoredCoordinator, { one: One, ofSession: obj({ session: str() }), all: obj({}) }),
 		/** `here`: a Coordinator's live ones, the newest first; `of`: those of the sessions named. */
-		threads: queries(StoredThread, { here: One, of: obj({ coordinator: CoordinatorId, sessions: arr(SessionId) }) }),
+		threads: queries(NotedThread, { here: One, of: obj({ coordinator: CoordinatorId, sessions: arr(SessionId) }) }),
+		/** One thread with what people said there. */
+		whole: queries(StoredThread, { one: obj(OfThread) }),
 		/** A Coordinator's undelivered reports, each thread's in the order of its runs. */
 		reports: queries(StoredReport, { ofCoordinator: One }),
 		put: method(obj({ coordinator: CoordinatorId, place: WorkspaceId, goal: str(), limit: int() }), nul()),
@@ -129,25 +139,21 @@ export const CoordinatorStore = coordinatorPlugin.local("store", {
 			}),
 			nul(),
 		),
+		/** The coordinator heard of room for what was refused at `refusedAt`; one refused since stays. */
+		toldRoom: method(obj({ coordinator: CoordinatorId, refusedAt: EpochMs }), nul()),
 		/** Changes the fields given of a thread's row, made at its first change. */
 		setThread: method(obj({ ...OfThread, ...THREAD_CHANGES }), nul()),
-		/**
-		 * Takes runs up to `taken`, with the row's other changes and their reports, if the row still stands at `from`;
-		 * `false`, and nothing written, when someone else took them.
-		 */
-		take: method(
+		/** Records what was seen of a thread: its row's changes and the reports of it, together. */
+		record: method(
 			obj({
 				...OfThread,
 				...THREAD_CHANGES,
-				from: int(),
 				reports: arr(obj({ run: int(), outcome: Outcome, text: str(), said: str() })),
 			}),
-			bool(),
+			nul(),
 		),
 		/** A report reached the coordinator. */
 		delivered: method(obj({ ...OfThread, run: int() }), nul()),
-		/** Forgets how far a thread's history was taken and what of it was still to be told: it isn't the coordinator's now. */
-		letGo: method(obj({ ...OfThread, here: bool() }), nul()),
 		/** Drops what is kept of a session removed for good, as a thread and as a coordinator's own. */
 		forget: method(obj({ session: SessionId }), nul()),
 		clear: method(One, nul()),
@@ -194,7 +200,7 @@ export const ThreadsV1 = coordinatorPlugin.table("notes", {
 });
 
 /**
- * Version 2: how far its history was taken (unknown for the rows there are), whether its session is here, its open
+ * Version 2: what was seen of it last (nothing yet, for the rows there are), whether its session is here, its open
  * questions; the live ones by an index, so those archived long ago never crowd them out.
  */
 const Threads = evolveTable(ThreadsV1, (table) =>
@@ -249,7 +255,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 			),
 			threads: self.queries(
 				threads,
-				{ map: (row) => ({ ...row, questions: row.questions ?? [] }), reads: THREAD_COLUMNS },
+				{ map: (row) => row, reads: NOTED_COLUMNS },
 				{
 					// Index `by_here`; sessions' ids sort by when they were made.
 					here: ({ coordinator }: { coordinator: CoordinatorId }) =>
@@ -263,9 +269,21 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							.orderBy((row) => row.session),
 				},
 			),
+			whole: self.queries(
+				threads,
+				{
+					map: (row) => ({ ...row, questions: row.questions ?? [] }),
+					reads: [...NOTED_COLUMNS, "said", "questions"],
+				},
+				{
+					// The key.
+					one: ({ coordinator, session }: Of) =>
+						query(Threads).where((row) => and(eq(row.coordinator, coordinator), eq(row.session, session))),
+				},
+			),
 			reports: self.queries(
 				reports,
-				// Cast: written by `take` alone, whose schema checked it.
+				// Cast: written by `record` alone, whose schema checked it.
 				{ map: (row) => ({ ...row, outcome: row.outcome as Outcome }), reads: REPORT_COLUMNS },
 				{
 					// The key.
@@ -296,31 +314,26 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.update(coordinators, { coordinator }, changes);
 					return null;
 				}, ctx),
+			toldRoom: ({ coordinator, refusedAt }, ctx) =>
+				self.tx(async (tx) => {
+					if ((await tx.get(coordinators, { coordinator }))?.refusedAt === refusedAt)
+						tx.update(coordinators, { coordinator }, { refusedAt: NO_TIME });
+					return null;
+				}, ctx),
 			setThread: ({ coordinator, session, ...changes }, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(threads, { ...(await threadRow(tx, { coordinator, session })), ...changes });
 					return null;
 				}, ctx),
-			take: ({ coordinator, session, from, reports: made, ...changes }, ctx) =>
+			record: ({ coordinator, session, reports: made, ...changes }, ctx) =>
 				self.tx(async (tx) => {
-					const row = await threadRow(tx, { coordinator, session });
-					if (row.taken !== from) return false;
-					tx.put(threads, { ...row, ...changes });
+					tx.put(threads, { ...(await threadRow(tx, { coordinator, session })), ...changes });
 					for (const report of made) tx.put(reports, { coordinator, session, ...report });
-					return true;
+					return null;
 				}, ctx),
 			delivered: (key, ctx) =>
 				self.tx(async (tx) => {
 					tx.delete(reports, key);
-					return null;
-				}, ctx),
-			letGo: ({ coordinator, session, here }, ctx) =>
-				self.tx(async (tx) => {
-					const row = await threadRow(tx, { coordinator, session });
-					tx.put(threads, { ...row, ...NOT_OURS, here });
-					tx.deleteWhere(reports, (report) =>
-						and(eq(report.coordinator, coordinator), eq(report.session, session)),
-					);
 					return null;
 				}, ctx),
 			forget: ({ session }, ctx) =>
@@ -344,21 +357,21 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 
 type Of = { readonly coordinator: CoordinatorId; readonly session: SessionId };
 
-/** What a thread's row says of a session that isn't the coordinator's to read now. */
-const NOT_OURS = {
+/** A new thread's row. */
+const NEW_THREAD = {
 	line: "",
-	asking: false,
-	said: "",
-	questions: [] as Question[],
+	resolved: false,
+	started: false,
 	givenAt: NO_TIME,
+	asking: false,
 	taken: UNKNOWN,
 	touchedAt: NO_TIME,
+	here: true,
+	said: "",
+	questions: [] as Question[],
 };
 
-/** A new thread's row. */
-const NEW_THREAD = { ...NOT_OURS, resolved: false, started: false, here: true };
-
-const THREAD_COLUMNS = [
+const NOTED_COLUMNS = [
 	"coordinator",
 	"session",
 	"line",
@@ -366,11 +379,9 @@ const THREAD_COLUMNS = [
 	"started",
 	"givenAt",
 	"asking",
-	"said",
 	"taken",
 	"touchedAt",
 	"here",
-	"questions",
 ] as const;
 
 const REPORT_COLUMNS = ["coordinator", "session", "run", "outcome", "text", "said"] as const;

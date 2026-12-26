@@ -46,7 +46,7 @@ import { coordinatorPlugin } from "./plugin.ts";
 import { deliver, ended, serveReports } from "./reports.ts";
 import type { Known } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
-import { answers, look, message, note, resolve, start, stop, tell } from "./threads.ts";
+import { answers, look, note, read, resolve, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
 
 /** Which of the agents' tools are switched off, per thing. */
@@ -55,6 +55,9 @@ const CoordinatorSwitches = coordinatorPlugin.thingValue(
 	"switches",
 	switchesValue(COORDINATOR_SWITCHES),
 );
+
+/** The most threads a list shows notes on: its live ones, the newest. */
+const NOTES_MAX = 5_000;
 
 export default defineFacet((host, self) => {
 	const turns = new Turns();
@@ -141,7 +144,7 @@ export default defineFacet((host, self) => {
 							.flatMap((row) => (row.presence.kind === "present" ? [row.workspace] : []))
 							.join(" "),
 					);
-					const list = self.list("threads", [[store.threads.here, { coordinator }]], { first: 1_000 });
+					const list = self.list("threads", [[store.threads.here, { coordinator }]], { first: NOTES_MAX });
 					return self.derive([list.value, seen], ([{ rows, moreAfter }, sessions]) => {
 						const visible = new Set(sessions.split(" "));
 						return {
@@ -167,10 +170,12 @@ export default defineFacet((host, self) => {
 				stop: ({ thread }, ctx) => stop(acting, thread, ctx),
 				look: (_args, ctx) => look(acting, ctx),
 				answers: (args, ctx) => answers(acting, args, ctx),
-				message: (args, ctx) => message(acting, args, ctx),
+				messages: ({ thread, ...from }, ctx) =>
+					read(acting, thread, (messages, root) => messages.since(from, root), ctx),
+				message: ({ thread, ...from }, ctx) =>
+					read(acting, thread, (messages, root) => messages.text(from, root), ctx),
 				note: ({ line }, ctx) => note(acting, line, ctx),
-				ended: async ({ from }) =>
-					caller.kind === "agent" ? ended(host(), known, { session: caller.session, from }) : null,
+				ended: async (run) => (caller.kind === "agent" ? ended(host(), known, caller.session, run) : null),
 			};
 		},
 		making: async ({ thing: coordinator, workspace, input }, ctx) => {

@@ -35,7 +35,8 @@ Coordinator. An agent makes one when asked to, where it may make places.
 - **Reports:** when a thread's run ends, the coordinator reads its answer and checks it against what was asked. The chat
   shows a line with links to the thread and to what it made. A thread that only answered you in itself reports nothing,
   but the next report says what people wrote and answered there.
-  Reports are read off the thread's own history, so one comes once, also when the plugin was off or updated meanwhile.
+  A report comes once per run and waits while it can't be told: the coordinator's session is archived or elsewhere, or
+  the thread is Private.
 - **The limit:** how many threads work at once (4 at first) is kept by the server. Every working thread counts, one with
   a busy subagent too, but only what the coordinator starts or wakes is held back; what people start or write to always
   runs. Refused for want of room, the coordinator is told once there is some. The line under the name opens the limit
@@ -56,8 +57,9 @@ Everybody in the place shares one coordinator. Their role there decides:
 - **Waiting for you** is each person's own: the questions they may answer. Someone who joins after a question was asked
   isn't asked that one.
 - Threads the coordinator starts belong to nobody: everybody in the place uses them by their role there.
-- **A session made Private** is its people's alone: the coordinator doesn't see it, reads nothing of it and hears nothing
-  from it. Those who do see it find it in the list with a lock. A thread the coordinator started still counts for the
+- **A session made Private** is its people's alone while it is: the coordinator doesn't see it and hears nothing from it.
+  Those who do see it find it in the list with a lock. Shared again, all of it can be read by everyone here, as in any
+  session, and what it had to report is reported. A thread the coordinator started still counts for the
   limit while Private; any other Private session doesn't, as being held back by it would tell that it is there.
 - **Sharing one thread** shows someone that thread and nothing else of the place. Its agent knows the place's goal,
   though, and may repeat it: share a thread only with people who may know it.
@@ -70,11 +72,12 @@ Everybody in the place shares one coordinator. Their role there decides:
 - It knows nothing of pull requests, and it sends no notifications.
 - Work beyond the limit waits in the coordinator's head, not in the list.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to.
-- A report that couldn't come as its run ended (the plugin was off, a worker died, the coordinator's session was
-  archived or moved elsewhere) comes within about a minute once everything is back.
-- What a thread did while it was Private, or in another place, is never reported, also not later.
-- After an update in the middle of a long question, a report may know only the question's start. It says so, and the
-  coordinator is told to read the thread before acting on the answer.
+- Only a run whose end the plugin saw is reported. What a thread did while the plugin was off, or in another place, isn't
+  pieced together: within about a minute the coordinator gets one line saying when it missed something, and is told to
+  read the thread before acting on it. A thread it never heard of gets no such line; `look` lists it.
+- When an update falls between a long question and its answer, a report may know only the question's start. It says so,
+  and the coordinator is told to read the thread first.
+- The list shows lines and marks for the newest 5,000 live threads.
 - The coordinator's session keeps the folder it was made with when the place's default folder changes: change it below
   its message box.
 - A coordinator's session deleted for good is made anew, empty. In the Archive it stays the coordinator's: restore it.
@@ -83,7 +86,7 @@ Everybody in the place shares one coordinator. Their role there decides:
 
 `badlogic__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
 session; a place's **Coordinator tools** switch it off for the agents there. A coordinator's own session has `start`,
-`tell`, `look`, `answers`, `read`, `stop` and `resolve` in `badlogic__coordinator__coordinator`, a thread has `note`;
+`tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `badlogic__coordinator__coordinator`, a thread has `note`;
 `api("badlogic__coordinator__coordinator")` describes them.
 
 ## Develop
