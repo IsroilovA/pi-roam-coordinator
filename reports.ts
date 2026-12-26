@@ -131,9 +131,10 @@ export type Looks = {
  */
 async function refreshed({ session, touchedAt }: Live, looks: Looks, root: Ctx<PiRoamPrincipal>): Promise<void> {
 	if ((await looks.workers())[session] !== undefined || looks.started.get(session) === touchedAt) return;
-	looks.started.set(session, touchedAt);
 	try {
 		await (await root.get(SessionControl, { session })).answer({}, root);
+		// Only then: one that didn't start is tried again by the next sweep.
+		looks.started.set(session, touchedAt);
 	} catch (error) {
 		reportError("coordinator: starting a session that seems busy", error, root);
 	}
@@ -349,23 +350,34 @@ function authorNamed(name: string) {
 	return { kind: "plugin", plugin: coordinatorPlugin.name, name } as const;
 }
 
-/** Puts a thread's report before the coordinator, once per run; `false` while one of the two isn't here for everyone. */
-async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
-	const { session, run, outcome, text, said } = report;
-	const made = outcome === "missed" || (await placed(session, root)) === undefined ? [] : await madeIn(session, root);
-	const { session: chat } = await ownOf(known, root);
-	const control = await root.get(SessionControl, { session: chat });
-	// Its worker is up once it answered: from here to the send nothing waits, so both are looked at now.
-	await control.answer({}, root);
+/**
+ * The chat a report of `session` goes to and the thread's name, by where both are now; `undefined` while the chat is
+ * outside its workspace, or the thread Private, archived or elsewhere.
+ */
+async function deliverable(known: Known, session: SessionId, root: Ctx<PiRoamPrincipal>) {
 	const own = await ownOf(known, root);
 	const at = await placed(session, root);
-	if (own.session !== chat || !(await isHome(own, root))) return false;
-	if (at === undefined || at.private || at.parent !== own.place) return false;
+	if (at === undefined || at.private || at.parent !== own.place || !(await isHome(own, root))) return undefined;
+	return { chat: own.session, name: at.name };
+}
+
+/** Puts a thread's report before the coordinator, once per run; `false` while it can't go (see `deliverable`). */
+async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
+	const { session, run, outcome, text, said } = report;
+	// Before anything is started for it.
+	const before = await deliverable(known, session, root);
+	if (before === undefined) return false;
+	const made = outcome === "missed" ? [] : await madeIn(session, root);
+	const control = await root.get(SessionControl, { session: before.chat });
+	// Its worker is up once it answered: from here to the send nothing waits, so both are looked at now.
+	await control.answer({}, root);
+	const now = await deliverable(known, session, root);
+	if (now?.chat !== before.chat) return false;
 	await control.send(
 		{
-			text: reportText({ thread: session, name: at.name, outcome, text, said, made }),
+			text: reportText({ thread: session, name: now.name, outcome, text, said, made }),
 			entry: { kind: ReportEntry.kind, data: { thread: session, outcome, text, made } },
-			author: authorNamed(at.name),
+			author: authorNamed(now.name),
 			requestId: `coordinator:report:${session}:${run}`,
 			whenBusy: "followUp",
 		},
@@ -391,7 +403,7 @@ async function quietSince(known: Known, own: Own, root: Ctx<PiRoamPrincipal>): P
  */
 async function tellRoom(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void> {
 	const own = await ownOf(known, root);
-	if (own.refusedAt === NO_TIME || !(await isHome(own, root)) || !(await hasRoom(known, own, undefined, root))) return;
+	if (own.refusedAt === NO_TIME || !(await isHome(own, root)) || !(await hasRoom(known, own, root))) return;
 	const requestId = `coordinator:room:${own.refusedAt}`;
 	const message = {
 		text: roomText(await quietSince(known, own, root)),

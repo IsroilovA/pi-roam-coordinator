@@ -129,8 +129,8 @@ export function tell(
 }
 
 /**
- * From when on a thread is followed that gets its first work: what it did before isn't the coordinator's, but should
- * the end of this be missed, that is noticed. Nothing for one followed already.
+ * From when on a thread is followed that gets its first work or mark: what it did before isn't the coordinator's, but
+ * should anything after be missed, that is noticed. Nothing for one followed already.
  */
 async function seenFrom(known: Known, own: Own, thread: SessionId, root: Ctx<PiRoamPrincipal>) {
 	const row = (await rowsOf(known, [thread], root)).get(thread);
@@ -253,7 +253,8 @@ export function resolve(
 				throw forbidden("coordinator: only the workspace's coordinator resolves threads");
 			await threadAt(own, thread, root);
 		} else if (thread === own.session || (await placed(thread, root))?.parent !== own.place) throw notThread(thread);
-		return store.setThread({ coordinator, session: thread, resolved }, root);
+		const seen = await seenFrom(acting, own, thread, root);
+		return store.setThread({ coordinator, session: thread, resolved, ...seen }, root);
 	}, ctx);
 }
 
@@ -263,8 +264,10 @@ export function resolve(
  */
 async function needRoom(acting: Acting, own: Own, thread: SessionId | undefined, root: Ctx<PiRoamPrincipal>) {
 	const { store, coordinator } = acting;
-	if (await hasRoom(acting, own, thread, root)) {
-		// It is at what was refused, or past it: nothing left to remind it of.
+	// It goes on in its own place: that says nothing of what was refused.
+	if (thread !== undefined && (await standing(acting, own, root)).working.has(thread)) return;
+	if (await hasRoom(acting, own, root)) {
+		// New room is used: the coordinator is at what was refused, or past it.
 		await store.toldRoom({ coordinator, refusedAt: own.refusedAt }, root);
 		return;
 	}
@@ -278,19 +281,13 @@ async function needRoom(acting: Acting, own: Own, thread: SessionId | undefined,
 }
 
 /**
- * Whether one more thread may work, or `thread` go on. At the limit it waits a moment first: a run's end is known here
- * before its session is shown as idle.
+ * Whether one more thread may work. At the limit it waits a moment first: a run's end is known here before its session
+ * is shown as idle.
  */
-export async function hasRoom(
-	known: Known,
-	own: Own,
-	thread: SessionId | undefined,
-	root: Ctx<PiRoamPrincipal>,
-): Promise<boolean> {
+export async function hasRoom(known: Known, own: Own, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
 	const until = epochNow() + SETTLE_MS;
 	for (;;) {
-		const { working } = await standing(known, own, root);
-		if (working.size < own.limit || (thread !== undefined && working.has(thread))) return true;
+		if ((await standing(known, own, root)).working.size < own.limit) return true;
 		if (epochNow() >= until) return false;
 		await sleep(SETTLE_STEP_MS, root);
 	}

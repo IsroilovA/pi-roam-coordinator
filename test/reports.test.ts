@@ -23,7 +23,7 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace, CoordinatorKind, FIRST_LIMIT } from "../contract.ts";
-import { deliver, sweep } from "../reports.ts";
+import { deliver, type Looks, sweep } from "../reports.ts";
 import { ownOf, sessionsAt } from "../standing.ts";
 import { CoordinatorStore } from "../store.ts";
 import { Turns } from "../turns.ts";
@@ -97,9 +97,13 @@ async function eventually(test: () => Promise<boolean>, what: string): Promise<v
 	}
 }
 
+/** What a plugin's first sweep has. */
+function freshLooks(): Looks {
+	return { workers: () => world.t.workers(context), started: new Map() };
+}
+
 /** One sweep, as each minute has one. */
-function sweeping(): Promise<void> {
-	const looks = { workers: () => world.t.workers(context), started: new Map() };
+function sweeping(looks: Looks = freshLooks()): Promise<void> {
 	return world.t.host.root((ctx) => sweep(world.t.host, new Turns(), looks, ctx), context);
 }
 
@@ -256,6 +260,17 @@ describe("a report", () => {
 		await setPrivate(thread, false);
 		await sweeping();
 		await heardAt(tea);
+	});
+
+	it("starts nobody's session while it can't go", async () => {
+		const model = await modelAnswering(world, ["The note is written."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model });
+		await setPrivate(thread, true);
+		await giveTo(thread);
+		await eventually(async () => (await pending(tea)) === 1, "the report kept");
+		for (let round = 0; round < 3; round += 1) await sweeping();
+		assert.equal((await world.t.workers(context))[tea.session], undefined);
 	});
 
 	it("goes in the order things happened, a gap before the work after it", async () => {
@@ -497,6 +512,53 @@ describe("what happened unseen", () => {
 		await saidIn(world, tea.session, (text) => /Thread "Green tea"/.test(text), "a word of it");
 	});
 
+	it("is asked of a session that seems busy again, when it could not be started at first", async () => {
+		const { thread } = await atWork();
+		const looks = freshLooks();
+		const { host } = world.t;
+		let tries = 0;
+		// Every session's worker seems gone, and the first start fails.
+		const failing: Pick<typeof host, "root"> = {
+			root: (act, ctx) =>
+				host.root((root) => {
+					const get = root.get.bind(root) as typeof root.get;
+					const once = (...args: Parameters<typeof root.get>) => {
+						const params: { readonly session?: string } = args[1];
+						if ((args[0] as unknown) !== SessionControl || params.session !== thread) return get(...args);
+						tries += 1;
+						return tries === 1 ? Promise.reject(new Error("no worker")) : get(...args);
+					};
+					Object.defineProperty(root, "get", { value: once });
+					return act(root);
+				}, ctx),
+		};
+		const gone = { ...looks, workers: async () => ({}) };
+		const round = () => host.root((ctx) => sweep(failing, new Turns(), gone, ctx), context);
+		// Its row says that it is busy a moment after its conversation does.
+		await eventually(async () => {
+			await round();
+			return tries === 2;
+		}, "a second try");
+		await round();
+		assert.equal(tries, 2);
+	});
+
+	it("is not told of what a thread did before it was moved in and resolved", async () => {
+		const model = await modelAnswering(world, ["Done elsewhere."]);
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		const thread = await newSession(world, world.pi, "Green tea", { model });
+		await say(world, thread, "Hello");
+		await saidIn(world, thread, (text) => text.includes("Done elsewhere."), "its answer");
+		await moving(world, world.pi, (at, ctx) => at.moveWorkspace({ workspace: thread, to: tea.place }, ctx));
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "mark")!.setResolved({ thread, resolved: true }, ctx),
+		);
+		await agedSweep();
+		assert.equal(await pending(tea), 0);
+		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "still resolved");
+		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "the chat"), /unseen/);
+	});
+
 	it("is said once after an update from a version that didn't note what it saw", async () => {
 		const model = await modelAnswering(world, ["Unseen."]);
 		const tea = await coordinatorAnswering(world, ["Heard."]);
@@ -619,6 +681,24 @@ describe("the limit", () => {
 		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
 		assert.match(heard, /There is room for another thread now/);
+	});
+
+	it("still says that there is room after a word to a thread at work", async () => {
+		const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 60" })]);
+		const tea = await coordinatorAnswering(world, ["Good to know."]);
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
+		);
+		const thread = await newSession(world, tea.place, "Green tea", { model: slow });
+		await tellAs(tea, thread, "Write the note");
+		await saidIn(world, thread, (text) => text.includes("sleep 60"), "the thread at work");
+		await assert.rejects(
+			coordinatingAs(tea, (ref, ctx) => ref.start({ title: "Black tea", brief: "Write it" }, ctx)),
+			/as many threads work here/,
+		);
+		await tellAs(tea, thread, "Call it Sencha");
+		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
+		await saidIn(world, tea.session, (text) => text.includes("There is room for another thread now"), "the note");
 	});
 
 	it("reminds at the next sweep when a report made room and the coordinator started nothing", async () => {
