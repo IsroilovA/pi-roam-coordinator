@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import {
 	BACKGROUND_CONTEXT as context,
+	epochOf,
 	Request,
 	type SessionId,
 	until,
@@ -19,6 +20,8 @@ import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, person, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace, CoordinatorKind, FIRST_LIMIT } from "../contract.ts";
 import { sweep } from "../reports.ts";
+import { ownOf, sessionsAt } from "../standing.ts";
+import { CoordinatorStore } from "../store.ts";
 import { Turns } from "../turns.ts";
 import {
 	as,
@@ -103,6 +106,18 @@ async function heardAt(tea: Tea): Promise<void> {
 	assert.match(heard, /Thread "Green tea" [^\n]*finished a run\.\n\nThe note is written\./);
 }
 
+/** Gives thread `thread` more, as the coordinator's agent. */
+async function tellAs({ session, coordinator }: Tea, thread: SessionId, message: string): Promise<void> {
+	const client = await world.t.client({ kind: "worker", session }, context);
+	await client.root(async (ctx) => {
+		const ref = await ctx.get(CoordinatorKind.contract, { workspace: session, thing: coordinator });
+		await withTicks(ref, "coordinate")!.tell({ thread, message }, ctx);
+	}, context);
+}
+
+/** Making a thousand sessions takes a while. */
+const LARGE = { timeout: 180_000 };
+
 describe("a report", () => {
 	it("comes once of a run that ended while the plugin was off", async () => {
 		const { tea, thread } = await atWork();
@@ -156,16 +171,9 @@ describe("a report", () => {
 		const threads = await modelAnswering(world, [WORKING[0]!, "First done.", "Second done."]);
 		const tea = await coordinatorAnswering(world, ["Heard one.", "Heard two."]);
 		const thread = await newSession(world, tea.place, "Green tea", { model: threads });
-		const tell = (message: string) =>
-			world.t.client({ kind: "worker", session: tea.session }, context).then((client) =>
-				client.root(async (ctx) => {
-					const ref = await ctx.get(CoordinatorKind.contract, { workspace: tea.session, thing: tea.coordinator });
-					await withTicks(ref, "coordinate")!.tell({ thread, message }, ctx);
-				}, context),
-			);
-		await tell("Do the first");
+		await tellAs(tea, thread, "Do the first");
 		await saidIn(world, thread, (text) => text.includes("sleep 3"), "the thread at work");
-		await tell("Do the second");
+		await tellAs(tea, thread, "Do the second");
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Second done."), "the second report");
 		assert.match(heard, /First done\./);
 	});
@@ -237,7 +245,74 @@ describe("the limit", () => {
 		assert.match(heard, /as many threads work here[\s\S]*There is room for another thread now/);
 		assert.doesNotMatch(heard, /The note is written/);
 	});
+
+	it("counts a thread whose own agent is done while a subagent of its still works", async () => {
+		const helper = await modelAnswering(world, [callAnswer("bash", { command: "sleep 9" }), "Helped."]);
+		const spawn = `return await tools.pi__subagents__tools__spawn({ name: 'helper', task: 'Help', model: ${JSON.stringify(helper)} });`;
+		const threads = await modelAnswering(world, [script(spawn), "The helper is at it.", "The note is written."]);
+		const other = await modelAnswering(world, ["Other done."]);
+		const tea = await coordinatorAnswering(world, [
+			starting("Green tea", threads),
+			"Started.",
+			"Heard.",
+			starting("Black tea", other),
+			"No room.",
+			"Heard the end.",
+		]);
+		await coordinating(world, world.owner, tea, (ref, ctx) =>
+			withTicks(ref, "configure")!.setLimit({ limit: 1 }, ctx),
+		);
+		await say(world, tea.session, "Write about green tea");
+		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the first run's report");
+		await say(world, tea.session, "Now black tea");
+		const refused = await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
+		assert.match(refused, /as many threads work here/);
+		assert.doesNotMatch(refused, /The note is written/);
+		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard the end."), "the last report");
+	});
 });
+
+describe("a workspace with a thousand threads", () => {
+	it("is looked after in a moment, no quiet thread woken, and a report still comes at once", LARGE, async () => {
+		const tea = await coordinatorAnswering(world, ["Heard."]);
+		await manyThreads(tea, 1_000);
+		const before = Object.keys(await world.t.workers(context)).length;
+		const took: number[] = [];
+		for (let round = 0; round < 3; round += 1) {
+			const from = performance.now();
+			await sweeping();
+			took.push(Math.round(performance.now() - from));
+		}
+		assert.equal(Object.keys(await world.t.workers(context)).length, before);
+		assert.ok(Math.min(...took) < 1_000, took.join(", "));
+		const model = await modelAnswering(world, ["The note is written."]);
+		const thread = await newSession(world, tea.place, "Green tea", { model });
+		await tellAs(tea, thread, "Write the note");
+		await heardAt(tea);
+	});
+});
+
+/** Threads with an earlier run each, all quiet: every tenth archived. */
+async function manyThreads({ place, coordinator }: Tea, count: number): Promise<void> {
+	const made: SessionId[] = [];
+	for (let at = 0; at < count; at += 50)
+		made.push(
+			...(await Promise.all(Array.from({ length: 50 }, (_, i) => newSession(world, place, `Tea ${at + i}`)))),
+		);
+	await moving(world, place, async (ref, ctx) => {
+		for (const [at, workspace] of made.entries())
+			if (at % 10 === 0) await ref.archiveWorkspace({ workspace, archived: true }, ctx);
+	});
+	await world.t.host.root(async (ctx) => {
+		const store = await ctx.get(CoordinatorStore, {});
+		const own = await ownOf({ store, coordinator, turns: new Turns() }, ctx);
+		const touchedAt = new Map((await sessionsAt(own, ctx)).map((live) => [live.session, live.touchedAt]));
+		for (const session of made) {
+			const row = { line: "Done", taken: 1, touchedAt: touchedAt.get(session) ?? epochOf(1) };
+			await store.setThread({ coordinator, session, ...row }, ctx);
+		}
+	}, context);
+}
 
 describe("the coordinator's session", () => {
 	it("is made anew when it was deleted for good while the plugin was off", async () => {
