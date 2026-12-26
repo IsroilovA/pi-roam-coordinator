@@ -4,7 +4,7 @@ import { agentTool } from "@earendil-works/pi-roam/v1";
 import { CoordinatorKind } from "./contract.ts";
 
 /** The verbs, the coordinator's and (`note`) a thread's. */
-export type Verb = "start" | "tell" | "look" | "answers" | "stop" | "resolve" | "note";
+export type Verb = "start" | "tell" | "look" | "answers" | "read" | "stop" | "resolve" | "note";
 
 /** The tool named `verb`, as the agents call it. */
 export function toolName(verb: Verb): string {

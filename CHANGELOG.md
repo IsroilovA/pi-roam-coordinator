@@ -1,3 +1,25 @@
+## [0.2.0]
+
+### Added
+
+- The coordinator is told when there is room again for work it was refused.
+- **Coordinator tools** in a place's settings: whether agents there may make coordinators.
+- The coordinator can read a long message of a person's in a thread whole.
+
+### Changed
+
+- Reports are read off each thread's own history and kept until the coordinator has them: none is lost, doubled or sent
+  to another place, also when the plugin is switched off or updated while threads work.
+- A report names the question a person answered, whole, with its choices.
+- A thread the coordinator started counts for the limit while Private, and so does one with only a subagent at work.
+
+### Fixed
+
+- A coordinator inside another one shows its own chat.
+- A guest of one thread can no longer read the place's goal and limit.
+- A coordinator's session deleted while the plugin was off is made anew.
+- An answered thread at work again no longer says that it waits, and an opened report no longer repeats its start.
+
 ## [0.1.0]
 
 ### Added

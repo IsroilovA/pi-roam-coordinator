@@ -4,8 +4,11 @@
 
 import { defineFacet, forbidden, type SessionId, Workspace } from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
+import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
 import {
+	callerKey,
 	callerOf,
+	Gives,
 	OneThing,
 	type Requirement,
 	ServerRuntime,
@@ -20,6 +23,7 @@ import {
 	machineTick,
 	placedLocation,
 } from "@earendil-works/pi-roam/v1/server/environments";
+import { serveToolSwitches } from "@earendil-works/pi-roam/v1/server/harness";
 import { nearestDefaults, SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import {
 	type LocationChoiceOrNull,
@@ -27,24 +31,38 @@ import {
 	SessionDefaultsKind,
 } from "@earendil-works/pi-roam/v1/sessions";
 import {
+	COORDINATOR_SWITCHES,
 	CoordinatedWorkspace,
 	CoordinatorApp,
 	CoordinatorKind,
+	CoordinatorToolsKind,
 	FIRST_LIMIT,
 	Results,
 	type ThreadNote,
 } from "./contract.ts";
-import { serveLateReports } from "./late-reports.ts";
 import { messages } from "./messages.ts";
-import { makeOwnSession, ownSessionRemoved } from "./own-session.ts";
+import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
+import { coordinatorPlugin } from "./plugin.ts";
+import { deliver, ended, serveReports } from "./reports.ts";
+import type { Known } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
-import { answers, look, note, reported, resolve, start, stop, tell } from "./threads.ts";
+import { answers, look, message, note, resolve, start, stop, tell } from "./threads.ts";
+import { Turns } from "./turns.ts";
+
+/** Which of the agents' tools are switched off, per thing. */
+const CoordinatorSwitches = coordinatorPlugin.thingValue(
+	CoordinatorToolsKind,
+	"switches",
+	switchesValue(COORDINATOR_SWITCHES),
+);
 
 export default defineFacet((host, self) => {
+	const turns = new Turns();
 	serveStore(host);
 	serveSelections(host, [Results]);
-	self.contribute(SessionRemoved, ownSessionRemoved);
-	serveLateReports(host);
+	self.contribute(SessionRemoved, ownSessionRemoved(turns));
+	serveReports(host, turns);
+	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 
 	workspaceServer(host, CoordinatedWorkspace, {
 		making: async ({ parent, input, by }, ctx) => {
@@ -89,19 +107,32 @@ export default defineFacet((host, self) => {
 		implement: ({ thing: coordinator, workspace, caller, self }) => {
 			const store = self.get(CoordinatorStore, {});
 			const runtime = self.registry(ServerRuntime);
-			const acting = { host: () => runtime.value.host, store, coordinator, caller };
-			const read = () => self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
-			let row: ReturnType<typeof read> | undefined;
-			/** Its one row, read once for the members below. */
+			const known: Known = { store, coordinator, turns };
+			const host = () => runtime.value.host;
+			const acting = { ...known, host, caller };
+			const readRow = () => {
+				const row = self.liveQuery(store.coordinators.one, { coordinator }, { first: 1 });
+				if (caller.kind !== "person") return self.derive([row], ([{ rows }]) => rows[0] ?? null);
+				// A guest of one thread holds the Coordinator through that: `null` for them. `above`: where else they are.
+				const key = callerKey({ kind: "person", person: caller.person, name: "" });
+				const { answers } = self.get(Gives, { workspace, callerKey: key });
+				return self.derive([row, answers], ([{ rows }, given]) => {
+					const own = rows[0];
+					if (own === undefined) return null;
+					return own.place === workspace || given[workspace]?.above?.includes(own.place) === true ? own : null;
+				});
+			};
+			let row: ReturnType<typeof readRow> | undefined;
+			/** The row, read once for the members below. */
 			const theRow = () => {
-				row ??= read();
+				row ??= readRow();
 				return row;
 			};
 			return {
-				goal: () => self.derive([theRow()], ([{ rows }]) => rows[0]?.goal ?? ""),
+				goal: () => self.derive([theRow()], ([own]) => own?.goal ?? null),
 				// Cast: `""` until made, else the id the store was given.
-				session: () => self.derive([theRow()], ([{ rows }]) => (rows[0]?.session || null) as SessionId | null),
-				limit: () => self.derive([theRow()], ([{ rows }]) => rows[0]?.limit ?? FIRST_LIMIT),
+				session: () => self.derive([theRow()], ([own]) => (own?.session || null) as SessionId | null),
+				limit: () => self.derive([theRow()], ([own]) => own?.limit ?? null),
 				threads: () => {
 					// The caller's own children list: nobody reads a note on a session they don't see (one made Private).
 					const seen = self.derive([self.get(Workspace, { workspace }).children], ([{ rows }]) =>
@@ -110,49 +141,47 @@ export default defineFacet((host, self) => {
 							.flatMap((row) => (row.presence.kind === "present" ? [row.workspace] : []))
 							.join(" "),
 					);
-					const list = self.list("threads", [[store.threads.ofCoordinator, { coordinator }]], { first: 1_000 });
+					const list = self.list("threads", [[store.threads.here, { coordinator }]], { first: 1_000 });
 					return self.derive([list.value, seen], ([{ rows, moreAfter }, sessions]) => {
 						const visible = new Set(sessions.split(" "));
 						return {
 							rows: rows
 								.filter(({ session }) => visible.has(session))
 								.map(
-									({ session, line, resolved, started, asking }): ThreadNote => ({
-										session,
-										line,
-										resolved,
-										started,
-										asking,
-									}),
+									({ session, line, resolved, asking }): ThreadNote => ({ session, line, resolved, asking }),
 								),
 							moreAfter,
 						};
 					});
 				},
 				setGoal: ({ goal }, ctx) => store.set({ coordinator, goal }, ctx),
-				setLimit: ({ limit }, ctx) => store.set({ coordinator, limit }, ctx),
+				setLimit: async ({ limit }, ctx) => {
+					await store.set({ coordinator, limit }, ctx);
+					// There may be room now for what was refused.
+					await host().root((root) => deliver(known, root), ctx);
+					return null;
+				},
 				setResolved: (args, ctx) => resolve(acting, args, ctx),
 				start: (args, ctx) => start(acting, args, ctx),
 				tell: (args, ctx) => tell(acting, args, ctx),
 				stop: ({ thread }, ctx) => stop(acting, thread, ctx),
 				look: (_args, ctx) => look(acting, ctx),
 				answers: (args, ctx) => answers(acting, args, ctx),
+				message: (args, ctx) => message(acting, args, ctx),
 				note: ({ line }, ctx) => note(acting, line, ctx),
-				reported: (end) => reported(acting, end),
+				ended: async ({ from }) =>
+					caller.kind === "agent" ? ended(host(), known, { session: caller.session, from }) : null,
 			};
 		},
 		making: async ({ thing: coordinator, workspace, input }, ctx) => {
 			await (await ctx.get(CoordinatorStore, {})).put(
-				{ coordinator, place: workspace, goal: input.goal ?? "", limit: input.limit ?? FIRST_LIMIT },
+				{ coordinator, place: workspace, goal: input.goal ?? "", limit: FIRST_LIMIT },
 				ctx,
 			);
 		},
 		/** Its session, made once: safe to repeat after a stop between the make and its record. */
-		made: async ({ thing: coordinator }, ctx) => {
-			const store = await ctx.get(CoordinatorStore, {});
-			const row = (await store.coordinators.one.page({ coordinator }, 1, ctx)).items[0];
-			if (row?.session === "") await makeOwnSession(row, ctx);
-		},
+		made: async ({ thing: coordinator }, ctx) =>
+			keepOwnSession({ store: await ctx.get(CoordinatorStore, {}), coordinator, turns }, ctx),
 		deleted: async (coordinator, ctx) => {
 			await (await ctx.get(CoordinatorStore, {})).clear({ coordinator }, ctx);
 		},

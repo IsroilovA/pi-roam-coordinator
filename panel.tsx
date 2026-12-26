@@ -29,7 +29,7 @@ import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";
 import { Overview } from "./overview.tsx";
 import { type AppRoute, appRoute, CHAT, type Route, type Shown } from "./route.ts";
-import { ClosedThread, placeOf } from "./slots.ts";
+import { ClosedThread } from "./slots.ts";
 import { type ThreadActs, ThreadHead } from "./thread-head.tsx";
 import type { ThreadsHeld } from "./threads-held.ts";
 
@@ -63,7 +63,7 @@ export function Panel(props: PanelProps) {
 				<Opened name={t("newThread")} to={THREADS} workspace={workspace}>
 					<div className={styles.start}>
 						<StartComposer
-							onStarted={(session) => links.replace({ kind: "workspace", workspace: placeOf(session) })}
+							onStarted={(session) => links.replace({ kind: "workspace", workspace: session })}
 							place={workspace}
 						/>
 					</div>
@@ -227,8 +227,7 @@ function OpenedThread({ workspace, held, session }: PanelProps & { readonly sess
 							pending,
 							toggle: () => void run((ctx) => mark.setResolved({ thread: session, resolved: !resolved }, ctx)),
 						},
-			openInCoding: () =>
-				links.open({ kind: "workspace", workspace: placeOf(session) }, { kind: "app", app: CodingApp }),
+			openInCoding: () => links.open({ kind: "workspace", workspace: session }, { kind: "app", app: CodingApp }),
 			close: () => {
 				setClosed(session);
 				links.replace({ kind: "workspace", workspace }, { kind: "piece", piece: appRoute.format(THREADS) });

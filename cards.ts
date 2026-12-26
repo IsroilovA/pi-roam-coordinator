@@ -23,6 +23,7 @@ export function coordinatorCards(self: FacetSelf): void {
 	card("resolve", "agent", "cardResolve");
 	card("look", "read", "cardLook");
 	card("answers", "read", "cardAnswers");
+	card("read", "read", "cardAnswers");
 	card("note", "agent", "cardNote", "line");
 }
 

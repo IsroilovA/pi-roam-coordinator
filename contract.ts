@@ -14,14 +14,12 @@ import {
 	int,
 	type KindName,
 	listOf,
-	lit,
 	method,
 	nul,
 	obj,
 	oneOf,
 	opt,
 	participant,
-	type RequestId,
 	SessionId,
 	type Static,
 	str,
@@ -30,7 +28,7 @@ import {
 	viewer,
 } from "@earendil-works/pi-roam/v1";
 import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
-import { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { WidgetKind } from "@earendil-works/pi-roam/v1/html-widgets";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { ControlAnswer, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
@@ -65,10 +63,9 @@ const Text = str({ min: 1, max: TEXT_MAX });
 
 /**
  * What the Coordinator keeps of a thread beyond its session: the line it shows (where it stands, in a sentence; `""`
- * none yet), whether it is resolved, and whether the coordinator started it (a person did otherwise) and
- * whether it waits for a person's answer.
+ * none yet), whether it is resolved, and whether it waits for a person's answer.
  */
-export const ThreadNote = obj({ session: SessionId, line: str(), resolved: bool(), started: bool(), asking: bool() });
+export const ThreadNote = obj({ session: SessionId, line: str(), resolved: bool(), asking: bool() });
 
 /** What the Coordinator keeps of a thread (see `ThreadNote`). */
 export type ThreadNote = Static<typeof ThreadNote>;
@@ -91,6 +88,12 @@ export type ThreadLook = Static<typeof ThreadLook>;
 /** The threads as the coordinator's agent looks at them: how many may work at once, how many do, and each. */
 export const Threads = obj({ limit: int(), working: int(), threads: arr(ThreadLook) });
 
+/** A message in a thread, by the entry a report named, and where to read on. */
+export const EntryAt = obj({ thread: SessionId, entry: int({ min: 1 }), from: opt(int({ min: 0 })) });
+
+/** A part of a message, and how many characters follow it. */
+export const EntryText = obj({ text: str(), more: int() });
+
 /** What a new thread is started with: its name, what to do, the person's own words and, when asked for, its model. */
 export const Brief = {
 	title: str({ min: 1, max: 200 }),
@@ -105,41 +108,12 @@ export const Outcome = oneOf("answered", "failed", "stopped");
 /** How a thread's run ended (see `Outcome`). */
 export type Outcome = Static<typeof Outcome>;
 
-/** The longest text of a person's a report carries. */
-export const SAID_MAX = 2_000;
-
-/** What a person said in a thread: a message they wrote there, or their answer to a question it asked. */
-export const Said = union([
-	obj({ kind: lit("wrote"), name: str({ max: 200 }), text: str({ max: SAID_MAX }) }),
-	obj({ kind: lit("answered"), request: str<RequestId>({ max: 200 }), text: str({ max: SAID_MAX }) }),
-]);
-
-/** What a person said in a thread (see `Said`). */
-export type Said = Static<typeof Said>;
-
-/**
- * The end of a run of a thread's main conversation: the run's id, how it ended, its final answer (what failed, for a
- * failed one), whether it only answered people writing in the thread (`direct`), what people said in it, whether a
- * question of the thread's is open now (`asking`) and whether the run itself asked one that still is (`asked`).
- */
-export const Report = obj({
-	run: str({ max: 200 }),
-	outcome: Outcome,
-	text: str({ max: TEXT_MAX }),
-	direct: bool(),
-	said: arr(Said, { max: 50 }),
-	asking: bool(),
-	asked: bool(),
-});
-
-/** The end of a run of a thread (see `Report`). */
-export type Report = Static<typeof Report>;
-
 /**
  * A Coordinator: one per coordinated workspace, made with it and fixed there; the sessions right below the workspace
  * are its threads. `goal` what the work is for, `session` the coordinator's own session (`null` until it is made),
  * `limit` how many threads may work at once (kept by the server, not a request to the agent), `threads` its notes on
- * those the caller sees.
+ * those the caller sees. A person who only has one of its threads reads `null` and nothing of all this: the thread is
+ * theirs, the workspace isn't.
  *
  * Who may do what follows the roles at the place: a Viewer reads, a Participant marks threads resolved (and, by the
  * sessions' own rules, writes to the coordinator and the threads and answers their questions), an Editor configures.
@@ -150,9 +124,9 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 	version: 1,
 	override: true,
 	state: {
-		goal: Goal,
+		goal: union([Goal, nul()]),
 		session: union([SessionId, nul()]),
-		limit: int({ min: 1, max: LIMIT_MAX }),
+		limit: union([int({ min: 1, max: LIMIT_MAX }), nul()]),
 		threads: listOf(ThreadNote),
 	},
 	methods: {
@@ -170,10 +144,12 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		look: method(obj({}), Threads),
 		/** A thread's newest answers. */
 		answers: method(obj({ thread: SessionId, entries: opt(int({ min: 1, max: 100 })) }), ControlAnswer),
+		/** A message in a thread whole, from character `from` on. */
+		message: method(EntryAt, EntryText),
 		/** The calling thread's own line. */
 		note: method(obj({ line: Line }), nul()),
-		/** The end of the calling session's run. */
-		reported: method(Report, nul()),
+		/** A run of the calling session ended, `from` its first entry: its history is read for what came of it. */
+		ended: method(obj({ from: opt(int({ min: 1 })) }), nul()),
 	},
 	ticks: {
 		read: {
@@ -185,13 +161,13 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		coordinate: {
 			label: messages.message("tickCoordinate"),
 			for: "agents",
-			gives: ["mark", "start", "tell", "stop", "look", "answers"],
+			gives: ["mark", "start", "tell", "stop", "look", "answers", "message"],
 			atLeast: participant,
 		},
 		report: {
 			label: messages.message("tickReport"),
 			for: "agents",
-			gives: ["read", "note", "reported"],
+			gives: ["read", "note", "ended"],
 			atLeast: participant,
 		},
 		configure: {
@@ -200,7 +176,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 			atLeast: { people: editor, agents: admin },
 		},
 	},
-	input: obj({ goal: opt(Goal), limit: opt(int({ min: 1, max: LIMIT_MAX })) }),
+	input: obj({ goal: opt(Goal) }),
 });
 
 /** A Coordinator's id. */
@@ -241,6 +217,15 @@ export const Results = coordinatorPlugin.selection("results", {
 	depth: "everything",
 	sort: [{ by: "madeAt", dir: "desc" }],
 });
+
+/** The agents' tool that makes a coordinated workspace, as its switch. */
+export const COORDINATOR_SWITCHES = ["make"] as const;
+
+/** The agents' tools over coordinated workspaces: a switch per tool, so a place can keep them from its agents. */
+export const CoordinatorToolsKind = coordinatorPlugin.thing(
+	"tools",
+	toolSwitches(COORDINATOR_SWITCHES, "Coordinator tools"),
+);
 
 /** Something for people that lives in a thread: a document, a widget or a board. */
 export type Made = { readonly thing: ThingId; readonly kind: KindName; readonly name: string };

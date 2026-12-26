@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import type { ThingId } from "@earendil-works/pi-roam/v1";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { LINE_MAX } from "../contract.ts";
-import { answeredLine, briefText, cut, lineOf, reportText, saidText, wroteLine } from "../words.ts";
+import { briefText, cut, keepEnds, lineOf, reportText, saidText, settledLine, wroteLine } from "../words.ts";
 
 describe("a thread's line", () => {
 	it("is the first line with words, without Markdown's marks", () => {
@@ -57,15 +57,44 @@ describe("a report", () => {
 	});
 
 	it("ends with what people said there, a line each", () => {
-		const said = saidText([
-			"",
-			wroteLine("Ann", "In blue"),
-			answeredLine(["Badlogic"], "Which language?", "Italian"),
+		const question = { text: "Which language?", cut: false };
+		const said = saidText("", [
+			wroteLine({ name: "Ann", text: "In blue", entry: 3, left: 0 }),
+			settledLine({ names: ["Badlogic"], question, status: "resolved", answer: "Italian" }),
 		]);
 		assert.match(
 			reportText({ ...TEA, outcome: "answered", text: "Done.", said, made: [] }),
-			/recorded it[^\n]*\n- Ann wrote: In blue\n- Badlogic answered the thread's question \("Which language\?"\): Italian$/,
+			/recorded it[^\n]*\n- Ann wrote: In blue\n- Badlogic answered the thread's question "Which language\?": Italian$/,
 		);
-		assert.equal(answeredLine([], "", "Yes"), "- A person answered the thread's question: Yes");
+	});
+});
+
+describe("what people said", () => {
+	it("says to read the thread first where the question isn't known whole", () => {
+		const settled = { names: [], status: "resolved", answer: "Yes" } as const;
+		assert.match(
+			settledLine({ ...settled, question: undefined }),
+			/^- A person answered .*read the thread before.*: Yes$/,
+		);
+		assert.match(
+			settledLine({ ...settled, question: { text: "May I del", cut: true } }),
+			/"May I del" \(only its start/,
+		);
+	});
+
+	it("tells a declined and an unanswered question apart from an answer", () => {
+		const question = { text: "Delete it?", cut: false };
+		assert.match(settledLine({ names: ["Ann"], question, status: "declined", answer: undefined }), /^- Ann declined/);
+		assert.match(settledLine({ names: [], question, status: "expired", answer: undefined }), /^- Nobody answered/);
+	});
+
+	it("keeps the start and the end of a message too long to repeat, and says how to read it whole", () => {
+		const { text, left } = keepEnds(`${"a".repeat(60)}${"b".repeat(60)}`, 40);
+		assert.equal(left, 80);
+		assert.match(text, /^a{20}\n\[… 80 characters left out …\]\nb{20}$/);
+		assert.match(
+			wroteLine({ name: "Ann", text, entry: 7, left }),
+			/Read it whole before you act on it: \S+__read with entry 7/,
+		);
 	});
 });

@@ -24,7 +24,7 @@ import type { CoordinatorKind } from "./contract.ts";
 import { GROUPS, type Group, type Thread } from "./groups.ts";
 import { HoldState } from "./hold-state.tsx";
 import { messages } from "./messages.ts";
-import { ClosedThread, placeOf, ResolvedOpen } from "./slots.ts";
+import { ClosedThread, ResolvedOpen } from "./slots.ts";
 import { StatusMark } from "./status-mark.tsx";
 import type { ThreadsHeld } from "./threads-held.ts";
 
@@ -152,7 +152,7 @@ function Row({
 			<a
 				className={styles.row}
 				data-unread={thread.mark === "unread" ? "" : undefined}
-				href={links.href({ kind: "workspace", workspace: placeOf(thread.session) })}
+				href={links.href({ kind: "workspace", workspace: thread.session })}
 				ref={link}
 			>
 				<span className={styles.mark}>

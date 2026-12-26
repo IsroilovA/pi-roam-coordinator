@@ -1,7 +1,7 @@
 // What the plugin's tests on a real server share: a copy of the plugin a test server loads, a coordinated workspace whose
 // coordinator and threads answer scripts on faux models, and its Coordinator, sessions and transcripts read as someone.
 
-import { cp, mkdtemp, readdir } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +26,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
-import { makeWorkspace, OneThing, Things } from "@earendil-works/pi-roam/v1/server";
+import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	AgentConversation,
 	AgentKind,
@@ -38,12 +38,15 @@ import {
 	ids,
 	owner as machineOwner,
 	type PagePerson,
+	TEST_MODEL_PROVIDER,
 	type TestServer,
 	testModelProvider,
+	testServer,
 	within,
 } from "@earendil-works/pi-roam/v1/testing";
 import type { ConversationView, EntryRecord } from "@earendil-works/pi-roam/v1/web";
 import { CoordinatedWorkspace, type CoordinatorId, CoordinatorKind, type ThreadNote } from "../contract.ts";
+import { coordinatorPlugin } from "../plugin.ts";
 
 const ROOT = fileURLToPath(new URL("../", import.meta.url));
 
@@ -52,10 +55,11 @@ export const TOOLS = "tools.badlogic__coordinator__coordinator__";
 
 /**
  * The plugin's own files in a folder of their own: the repository can't be a test server's plugin, as Pi Roam's
- * built-in plugins under its `node_modules` would lie inside it. `root` another plugin's repository, flat as this one.
+ * built-in plugins under its `node_modules` would lie inside it. `root` another plugin's repository, flat as this one; `to` a folder
+ * there is.
  */
-export async function pluginCopy(root = ROOT): Promise<string> {
-	const copy = await mkdtemp(join(tmpdir(), "coordinator-plugin-"));
+export async function pluginCopy(root = ROOT, to?: string): Promise<string> {
+	const copy = to ?? (await mkdtemp(join(tmpdir(), "coordinator-plugin-")));
 	for (const name of await readdir(root))
 		if (/\.(ts|tsx|css|json|md)$/.test(name) && name !== "package-lock.json")
 			await cp(join(root, name), join(copy, name));
@@ -136,7 +140,7 @@ export function makePlace(
 /** The coordinated workspace at `place`, read as the owner once its coordinator's session is made. */
 function teaAt(world: World, place: WorkspaceId): Promise<Tea> {
 	return as(world, world.owner, async (ctx) => {
-		const things = await ctx.get(ThingsList, { workspace: place, kind: CoordinatorKind.name, from: "" });
+		const things = await ctx.get(ThingsList, { workspace: place, kind: CoordinatorKind.name, from: "here" });
 		const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the Coordinator", ctx))).rows;
 		const coordinator = idOf(CoordinatorKind, row!)!;
 		const ref = withTicks(await ctx.get(CoordinatorKind.contract, { workspace: place, thing: coordinator }), "read")!;
@@ -191,16 +195,11 @@ export function newSession(
 	}, context);
 }
 
-/** Session `session` as the workspace it is, by the same id. */
-export function placeOf(session: SessionId): WorkspaceId {
-	return session as unknown as WorkspaceId;
-}
-
 /** Session `session`'s agent thing and its main conversation. */
 async function mainOf(session: SessionId, ctx: Ctx<PiRoamPrincipal>) {
-	const things = await ctx.get(ThingsList, { workspace: placeOf(session), kind: AgentKind.name, from: "" });
+	const things = await ctx.get(ThingsList, { workspace: session, kind: AgentKind.name, from: "" });
 	const [row] = (await until(things.list, (list) => list.rows.length > 0, within("the agent's row", ctx))).rows;
-	const agent = await ctx.get(AgentKind.contract, { workspace: placeOf(session), thing: idOf(AgentKind, row!)! });
+	const agent = await ctx.get(AgentKind.contract, { workspace: session, thing: idOf(AgentKind, row!)! });
 	const main = (await until(agent.main, (key) => key !== null, within("the agent's main", ctx)))!;
 	return { agent, feed: await ctx.get(AgentConversation, { session, conversation: main }) };
 }
@@ -299,4 +298,34 @@ export function sessionsIn(
 		const { rows } = await until(children, (list) => test(list.rows.map(({ name }) => name)), within(what, ctx));
 		return new Map(rows.map((row) => [row.name, sessionOf(row.workspace)]));
 	});
+}
+
+/** A server that has this plugin as people do, in its plugins folder: it can be switched off, and applied when changed. */
+export async function installedServer(): Promise<{ readonly t: TestServer; readonly plugin: string }> {
+	const dataDir = await mkdtemp(join(tmpdir(), "coordinator-pi-"));
+	const plugin = join(dataDir, "plugins", "coordinator");
+	await mkdir(plugin, { recursive: true });
+	await pluginCopy(ROOT, plugin);
+	return { t: await testServer({ dataDir, plugins: [TEST_MODEL_PROVIDER] }, context), plugin };
+}
+
+/** Switches this plugin on or off, as someone does while people and agents work. */
+export async function switchPlugin({ t }: World, on: boolean): Promise<void> {
+	const runtime = await t.host.registry(ServerRuntime, context);
+	const request = { plugins: [coordinatorPlugin.name], on };
+	const answer = await runtime.value!.plugins.change({ kind: "switch", request }, context);
+	if (answer.kind !== "delivered") throw new Error(`could not switch the plugin: ${JSON.stringify(answer)}`);
+}
+
+/** Runs `fn` on workspace `workspace` as the owner, who may move, archive and remove what is right below it. */
+export function moving<T>(
+	world: World,
+	workspace: WorkspaceId,
+	fn: (at: Awaited<ReturnType<typeof movable>>, ctx: Ctx<PiRoamPrincipal>) => Promise<T>,
+): Promise<T> {
+	return as(world, world.owner, async (ctx) => fn(await movable(workspace, ctx), ctx));
+}
+
+async function movable(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
+	return withTicks(await ctx.get(Workspace, { workspace }), "move")!;
 }

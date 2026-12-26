@@ -74,6 +74,12 @@ export const messages = coordinatorPlugin.messages({
 		waitsForAnswer: "Waits for an answer",
 		noneShared: "A coordinator someone shares with you shows here. A single thread shared with you is in Coding.",
 		openCoding: "Open Coding",
+		openThread: "Open thread",
+		guestNote: "You see one thread here, not the coordinator it belongs to.",
+		toolsTitle: "Coordinator tools",
+		toolsNote: "Agents can make a coordinator where they may make places.",
+		toolsHidden: "Disabled here: agents here and below make no coordinators.",
+		toolMake: "Make coordinators",
 		save: "Save",
 	},
 	de: {
@@ -147,6 +153,12 @@ export const messages = coordinatorPlugin.messages({
 		noneShared:
 			"Ein Koordinator, den jemand mit dir teilt, erscheint hier. Ein einzelner Thread, der mit dir geteilt ist, steht in Coding.",
 		openCoding: "Coding öffnen",
+		openThread: "Thread öffnen",
+		guestNote: "Du siehst hier einen Thread, nicht den Koordinator, zu dem er gehört.",
+		toolsTitle: "Koordinator-Werkzeuge",
+		toolsNote: "Agenten können einen Koordinator anlegen, wo sie Orte anlegen dürfen.",
+		toolsHidden: "Hier ausgeschaltet: Agenten hier und darunter legen keine Koordinatoren an.",
+		toolMake: "Koordinatoren anlegen",
 		save: "Speichern",
 	},
 });

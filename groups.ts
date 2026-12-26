@@ -53,12 +53,15 @@ export function groupThreads<R>(
 	const groups = new Map<Group, Thread<R>[]>(GROUPS.map((group) => [group, []]));
 	for (const row of rows) {
 		const note = facts.notes.get(row.session);
+		const mark = isNew(row.status, facts.readAt) ? "unread" : facts.markOf(row.status);
+		const resumed = note?.asking === true && mark === "working";
 		const thread: Thread<R> = {
 			...row,
-			mark: isNew(row.status, facts.readAt) ? "unread" : facts.markOf(row.status),
-			line: note?.line ?? "",
+			mark,
+			// At work again after a question: the line still says that it asked, until its next one.
+			line: resumed ? "" : (note?.line ?? ""),
 			resolved: note?.resolved ?? false,
-			asking: note?.asking ?? false,
+			asking: note?.asking === true && !resumed,
 			requests: facts.requests.get(row.session) ?? NONE,
 		};
 		groups.get(groupOf(thread, facts.now))!.push(thread);

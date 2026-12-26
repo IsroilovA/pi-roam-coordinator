@@ -48,9 +48,11 @@ export type WorkspaceScreenProps = {
 /** The screen (see the file's head). */
 export function WorkspaceScreen(props: WorkspaceScreenProps) {
 	const { workspace, route, target } = props;
-	const things = useThings(workspace, KIND);
+	const things = useThings(workspace, OWN);
 	const coordinator =
-		things.kind === "ready" ? things.rows.map((row) => idOf(CoordinatorKind, row)).find(Boolean) : undefined;
+		things.kind === "ready"
+			? things.rows.map((row) => idOf(CoordinatorKind, row)).find((id) => id !== undefined)
+			: undefined;
 	const hold = useThing(CoordinatorKind, workspace, coordinator, COORDINATOR_READ);
 	if (route.value.kind === "settings")
 		return (
@@ -62,7 +64,8 @@ export function WorkspaceScreen(props: WorkspaceScreenProps) {
 	return <Ready {...props} coordinator={coordinator} held={hold.held} />;
 }
 
-const KIND = { kind: CoordinatorKind };
+/** Its own: a coordinated workspace may stand in another, whose Coordinator comes down to it. */
+const OWN = { kind: CoordinatorKind, from: "here" } as const;
 
 /** The screen once its Coordinator is held. */
 function Ready({
@@ -83,7 +86,7 @@ function Ready({
 		held.can.configure === undefined
 			? undefined
 			: links.href({ kind: "thing", workspace, thing: coordinator }, { kind: "settings" });
-	const title = <Title goal={held.data.goal} name={name} settings={settings} workspace={workspace} />;
+	const title = <Title goal={held.data.goal ?? ""} name={name} settings={settings} workspace={workspace} />;
 	const panel = <Panel held={held} route={route} shown={shown} threads={threads} workspace={workspace} />;
 	const chat = <Chat held={held} route={route} />;
 	// Nothing said yet, by anyone: what this place is for.

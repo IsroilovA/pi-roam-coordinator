@@ -4,7 +4,12 @@ One conversation that never ends, with a coordinator: you write everything there
 starts a thread for each piece of work, several at once. Beside the chat you see which threads work, which are done and
 which wait for you, and you answer a thread's question right there. Experimental: it changes as we use it.
 
-![The chat with the coordinator on the left; on the right the threads by what they need, one asking which strength of tea to write down.](docs/coordinator.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/coordinator-still.png">
+  <img src="docs/coordinator.webp" alt="One message asks for two tea notes and a price comparison. Three threads start beside the chat, one asks how strong black tea should be and is answered in the list, their reports come into the chat, and the finished price table is opened.">
+</picture>
+
+*The app is real, its model's answers are scripted.*
 
 ## Install
 
@@ -30,10 +35,13 @@ Coordinator. An agent makes one when asked to, where it may make places.
 - **Reports:** when a thread's run ends, the coordinator reads its answer and checks it against what was asked. The chat
   shows a line with links to the thread and to what it made. A thread that only answered you in itself reports nothing,
   but the next report says what people wrote and answered there.
-- **The limit:** how many threads work at once (4 at first) is kept by the server. Every working
-  thread counts, but only what the coordinator starts or wakes is held back; what people start or write to always runs. The line under the name opens the limit and the goal,
-  which every thread reads.
-- **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own.
+  Reports are read off the thread's own history, so one comes once, also when the plugin was off or updated meanwhile.
+- **The limit:** how many threads work at once (4 at first) is kept by the server. Every working thread counts, one with
+  a busy subagent too, but only what the coordinator starts or wakes is held back; what people start or write to always
+  runs. Refused for want of room, the coordinator is told once there is some. The line under the name opens the limit
+  and the goal, which every thread reads.
+- **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own. With a plugin
+  installed that draws places and their settings, it may open there instead.
 
 ## Who sees and does what
 
@@ -49,8 +57,10 @@ Everybody in the place shares one coordinator. Their role there decides:
   isn't asked that one.
 - Threads the coordinator starts belong to nobody: everybody in the place uses them by their role there.
 - **A session made Private** is its people's alone: the coordinator doesn't see it, reads nothing of it and hears nothing
-  from it. Those who do see it find it in the list with a lock.
-- **Sharing one thread** shows someone that thread and nothing else of the place.
+  from it. Those who do see it find it in the list with a lock. A thread the coordinator started still counts for the
+  limit while Private; any other Private session doesn't, as being held back by it would tell that it is there.
+- **Sharing one thread** shows someone that thread and nothing else of the place. Its agent knows the place's goal,
+  though, and may repeat it: share a thread only with people who may know it.
 - The app's list on Home shows every coordinator you can open, wherever it is.
 
 ## Limits
@@ -60,8 +70,11 @@ Everybody in the place shares one coordinator. Their role there decides:
 - It knows nothing of pull requests, and it sends no notifications.
 - Work beyond the limit waits in the coordinator's head, not in the list.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to.
-- A thread's report is sent once, as its run ends. Should its worker die in that moment, the server makes up for it
-  within a few minutes.
+- A report that couldn't come as its run ended (the plugin was off, a worker died, the coordinator's session was
+  archived or moved elsewhere) comes within about a minute once everything is back.
+- What a thread did while it was Private, or in another place, is never reported, also not later.
+- After an update in the middle of a long question, a report may know only the question's start. It says so, and the
+  coordinator is told to read the thread before acting on the answer.
 - The coordinator's session keeps the folder it was made with when the place's default folder changes: change it below
   its message box.
 - A coordinator's session deleted for good is made anew, empty. In the Archive it stays the coordinator's: restore it.
@@ -69,8 +82,9 @@ Everybody in the place shares one coordinator. Their role there decides:
 ## For agents
 
 `badlogic__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
-session. Its own session has `start`, `tell`, `look`, `answers`, `stop` and `resolve` in
-`badlogic__coordinator__coordinator`, a thread has `note`; `api("badlogic__coordinator__coordinator")` describes them.
+session; a place's **Coordinator tools** switch it off for the agents there. A coordinator's own session has `start`,
+`tell`, `look`, `answers`, `read`, `stop` and `resolve` in `badlogic__coordinator__coordinator`, a thread has `note`;
+`api("badlogic__coordinator__coordinator")` describes them.
 
 ## Develop
 

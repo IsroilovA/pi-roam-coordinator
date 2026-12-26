@@ -3,12 +3,27 @@
 // how reports and the agents' tools look in a transcript, and the plugin's texts.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { appView, CallSplitIcon, PluginTexts, thingPage, workspacePage } from "@earendil-works/pi-roam/v1/web";
+import {
+	appView,
+	CallSplitIcon,
+	CheckRow,
+	PluginTexts,
+	thingPage,
+	workspacePage,
+} from "@earendil-works/pi-roam/v1/web";
+import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { homePart } from "@earendil-works/pi-roam/v1/web/home";
 import { entryRenderer, SessionParts } from "@earendil-works/pi-roam/v1/web/transcript";
 import { CoordinatorAppView } from "./app.tsx";
 import { coordinatorCards } from "./cards.ts";
-import { CoordinatedWorkspace, CoordinatorApp, CoordinatorKind, ReportEntry } from "./contract.ts";
+import {
+	COORDINATOR_SWITCHES,
+	CoordinatedWorkspace,
+	CoordinatorApp,
+	CoordinatorKind,
+	CoordinatorToolsKind,
+	ReportEntry,
+} from "./contract.ts";
 import { CoordinatorTile } from "./home-tile.tsx";
 import { CoordinatorMake } from "./make.tsx";
 import { messages } from "./messages.ts";
@@ -44,6 +59,15 @@ export default defineFacet((_host, self) => {
 		views: [],
 		configuration: true,
 		settings: { component: CoordinatorSettings, read: SETTINGS_READ },
+	});
+	switchesPage(self, CoordinatorToolsKind, {
+		makeRow: CheckRow,
+		title: messages.message("toolsTitle"),
+		icon: CallSplitIcon,
+		switches: COORDINATOR_SWITCHES,
+		note: messages.message("toolsNote"),
+		hiddenLine: messages.message("toolsHidden"),
+		labels: { make: { label: messages.message("toolMake") } },
 	});
 	appView(self, {
 		id: CoordinatorApp,

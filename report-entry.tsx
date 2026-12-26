@@ -10,7 +10,6 @@ import { useState } from "react";
 import styles from "./app.module.css";
 import type { Made, ReportData } from "./contract.ts";
 import { messages } from "./messages.ts";
-import { placeOf } from "./slots.ts";
 import { lineOf } from "./words.ts";
 
 const NONE: readonly Made[] = [];
@@ -25,14 +24,15 @@ export function ReportBody({ entry }: EntryRendererProps<ReportData>) {
 	const [open, setOpen] = useState(false);
 	const { thread, outcome, text, made = NONE } = entry.data;
 	const line = outcome === "failed" ? t("reportFailed") : lineOf(text);
-	const href = links.href({ kind: "workspace", workspace: placeOf(thread) });
+	const href = links.href({ kind: "workspace", workspace: thread });
 	// A line may be cut by its two rows: then the whole of it is one press away too.
 	const more = text.trim() !== line || line.length > ROWS_HOLD;
 	return (
 		<Collapsible.Root className={styles.report} data-coordinator-report={thread} onOpenChange={setOpen} open={open}>
 			<div className={styles.reportLine}>
+				{/* Unfolded, the whole report says it: the line would only repeat its start. */}
 				<a className={open ? undefined : styles.clamped} href={href}>
-					{line === "" ? t("reportEmpty") : line}
+					{open ? t("openThread") : line === "" ? t("reportEmpty") : line}
 				</a>
 				{more ? (
 					<Collapsible.Trigger aria-label={t(open ? "reportLess" : "reportMore")} className={styles.fold}>
@@ -59,10 +59,7 @@ function MadeLink({ made, thread }: { readonly made: Made; readonly thread: Sess
 	const links = useLinks();
 	const Icon = useKindIcon()(made.kind);
 	return (
-		<a
-			data-coordinator-made={made.thing}
-			href={links.href({ kind: "thing", workspace: placeOf(thread), thing: made.thing })}
-		>
+		<a data-coordinator-made={made.thing} href={links.href({ kind: "thing", workspace: thread, thing: made.thing })}>
 			<Icon />
 			<span>{made.name}</span>
 		</a>

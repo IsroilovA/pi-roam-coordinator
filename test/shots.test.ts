@@ -28,7 +28,6 @@ import {
 	modelAnswering,
 	newSession,
 	notesOf,
-	placeOf,
 	pluginCopy,
 	questionsFor,
 	saidIn,
@@ -114,7 +113,7 @@ async function busy(world: World): Promise<Tea & { readonly black: SessionId; re
 	// Read: a resolved thread nobody looked into yet still counts as new.
 	await as(world, world.owner, async (ctx) => {
 		const marks = await ctx.get(MyMarks, {});
-		await marks.set({ workspace: placeOf(old), row: placeOf(old), mark: ReadAt.name, value: Date.now() }, ctx);
+		await marks.set({ workspace: old, row: old, mark: ReadAt.name, value: Date.now() }, ctx);
 	});
 	await say(world, tea.session, "Notes on green and black tea, and check the shop prices");
 	await questionsFor(world, world.owner);
@@ -270,6 +269,19 @@ describe("the app", () => {
 		}
 	});
 
+	it("shows a coordinator that stands in another one its own chat and goal", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const outer = await coordinatorAnswering(world, ["Hi."], { goal: "The outer goal" });
+		const inner = await coordinatorAnswering(world, ["Hi."], { in: outer.place, goal: "The inner goal" });
+		assert.notEqual(inner.coordinator, outer.coordinator);
+		const b = page.browser;
+		await page.open(`/at/w/${inner.place}`);
+		await b.wait(shown(`[data-coordinator-screen] [data-transcript-session="${inner.session}"]`));
+		const text = await b.text("[data-coordinator-screen]");
+		assert.match(text, /The inner goal/);
+		assert.doesNotMatch(text, /The outer goal/);
+	});
+
 	it("shows a Viewer how things stand, and nothing they can't do", BROWSER, async () => {
 		let at: { readonly tea: Tea; readonly black: SessionId } | undefined;
 		page = await openPage(
@@ -307,7 +319,7 @@ describe("the app", () => {
 					const thread = await newSession(world, tea.place, "Green tea", { model });
 					await newSession(world, tea.place, "Black tea");
 					at = { tea, thread };
-					return person(server, { name: "Leo", in: [placeOf(thread)], role: "participant" }, context);
+					return person(server, { name: "Leo", in: [thread], role: "participant" }, context);
 				},
 				viewport: DESKTOP,
 			},

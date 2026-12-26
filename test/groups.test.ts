@@ -89,6 +89,27 @@ describe("the overview's groups", () => {
 		});
 	});
 
+	it("says of a thread at work again after its question neither that it waits nor what it asked", () => {
+		const threads = [row("resumed", { attention: "working" }), row("waits")];
+		const groups = groupThreads(threads, {
+			notes: new Map(
+				threads.map(({ session }) => [
+					session,
+					{ session, line: "I asked", resolved: false, started: true, asking: true },
+				]),
+			),
+			requests: new Map(),
+			markOf,
+			readAt: () => 5,
+			now: NOW,
+		});
+		const said = [...groups.values()].flat().map(({ name, asking, line }) => [name, asking, line]);
+		assert.deepEqual(said, [
+			["resumed", false, ""],
+			["waits", true, "I asked"],
+		]);
+	});
+
 	it("shows the last active first", () => {
 		assert.deepEqual(grouped([row("first", { age: 30 }), row("last", { age: 10 }), row("middle", { age: 20 })]), {
 			idle: ["last", "middle", "first"],

@@ -27,7 +27,6 @@ import { CoordinatedWorkspace } from "./contract.ts";
 import { useCoordinators, usePiToMakeIn } from "./coordinators.ts";
 import { HoldState } from "./hold-state.tsx";
 import { messages } from "./messages.ts";
-import { placeOf } from "./slots.ts";
 import { StatusMark } from "./status-mark.tsx";
 import { useWaiting } from "./waiting.ts";
 
@@ -132,7 +131,7 @@ function lastActive(a: RolePlaceRow, b: RolePlaceRow): number {
 /** How many threads wait for the reader in each place: the parents of the sessions that ask them something. */
 function useWaitingByPlace(): ReadonlyMap<WorkspaceId, number> {
 	const waiting = useWaiting();
-	const sessions = useMemo(() => [...waiting.keys()].map((session) => ({ workspace: placeOf(session) })), [waiting]);
+	const sessions = useMemo(() => [...waiting.keys()].map((session) => ({ workspace: session })), [waiting]);
 	const places = useHeldEach(Workspace, sessions, INFO);
 	return useMemo(() => {
 		const counts = new Map<WorkspaceId, number>();

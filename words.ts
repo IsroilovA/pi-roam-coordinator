@@ -2,6 +2,8 @@
 // report to the coordinator with what people said in it. Pure functions; English where the agents read them.
 
 import { LINE_MAX, type Made, type Outcome } from "./contract.ts";
+import type { Question } from "./own.ts";
+import { toolName } from "./tool-names.ts";
 
 /**
  * The line a thread shows of `text`: its first line with words, without Markdown's marks, cut at `LINE_MAX`. One that
@@ -63,23 +65,52 @@ export function reportText(report: {
 }
 
 /** The most kept of what people said in a thread between two reports. */
-const SAID_TOTAL = 8_000;
+const SAID_TOTAL = 100_000;
 
-/** What people said, a line each, the newest that fit. */
-export function saidText(lines: readonly string[]): string {
-	const all = lines.filter((line) => line !== "").join("\n");
-	return all.length <= SAID_TOTAL ? all : `…${all.slice(1 - SAID_TOTAL)}`;
+/** Adds `lines` to what people said before, a line each; when it is too much the oldest go, which is said. */
+export function saidText(before: string, lines: readonly string[]): string {
+	const all = [before, ...lines].filter((line) => line !== "").join("\n");
+	if (all.length <= SAID_TOTAL) return all;
+	const kept = all.slice(all.indexOf("\n", all.length - SAID_TOTAL) + 1);
+	return `- (What people said there before this is in the thread itself: too long to repeat.)\n${kept}`;
 }
 
-/** A message a person wrote in a thread, as a line. */
-export function wroteLine(name: string, text: string): string {
-	return `- ${name} wrote: ${text}`;
+/** A message a person wrote in a thread, as a line; one too long to repeat says how to read the rest. */
+export function wroteLine(wrote: {
+	readonly name: string;
+	readonly text: string;
+	readonly entry: number;
+	readonly left: number;
+}): string {
+	const { name, text, entry, left } = wrote;
+	const rest = left === 0 ? "" : `\n  (Read it whole before you act on it: ${toolName("read")} with entry ${entry}.)`;
+	return `- ${name} wrote: ${text}${rest}`;
 }
 
-/** A person's answer to a thread's question, as a line; `asked` the words the thread asked with. */
-export function answeredLine(names: readonly string[], asked: string, text: string): string {
+/** How a question of the thread's was settled, as a line: who, the question itself, and the answer. */
+export function settledLine(settled: {
+	readonly names: readonly string[];
+	readonly question: Pick<Question, "text" | "cut"> | undefined;
+	readonly status: "resolved" | "declined" | "expired";
+	readonly answer: string | undefined;
+}): string {
+	const { names, question, status, answer } = settled;
 	const who = names.length === 0 ? "A person" : names.join(", ");
-	return `- ${who} answered the thread's question${asked === "" ? "" : ` ("${asked}")`}: ${text}`;
+	const asked =
+		question === undefined || question.text === ""
+			? " (its words are not known here: read the thread before you act on this)"
+			: ` "${question.text}"${question.cut ? " (only its start is known here: read the thread before you act on this)" : ""}`;
+	if (status === "expired") return `- Nobody answered the thread's question in time:${asked}`;
+	if (status === "declined") return `- ${who} declined to answer the thread's question${asked}`;
+	return `- ${who} answered the thread's question${asked}: ${answer ?? ""}`;
+}
+
+/** `text` whole, or its start and its end around how much is left out, with `left` that many characters. */
+export function keepEnds(text: string, max: number): { readonly text: string; readonly left: number } {
+	if (text.length <= max) return { text, left: 0 };
+	const half = Math.floor(max / 2);
+	const left = text.length - 2 * half;
+	return { text: `${text.slice(0, half)}\n[… ${left} characters left out …]\n${text.slice(-half)}`, left };
 }
 
 /** `text` in at most `max` UTF-16 units, an ellipsis at its end where it was cut, no half character before it. */
@@ -90,3 +121,6 @@ export function cut(text: string, max: number): string {
 		.replace(/[\uD800-\uDBFF]$/, "")
 		.trimEnd()}…`;
 }
+
+/** What the coordinator reads when there is room for work it was refused, and no report came to say so. */
+export const ROOM_TEXT = "There is room for another thread now: start or tell what you were refused before.";

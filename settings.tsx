@@ -7,6 +7,7 @@ import {
 	ErrorLine,
 	PickRow,
 	RowList,
+	RowNote,
 	TextRow,
 	type ThingSettingsProps,
 	useAction,
@@ -34,6 +35,8 @@ export function CoordinatorSettings({
 }: ThingSettingsProps<typeof CoordinatorKind, typeof SETTINGS_READ>) {
 	const { t } = useMessages(messages);
 	const { goal, limit } = held.data;
+	if (goal === null || limit === null)
+		return <RowNote data={{ "data-coordinator-settings": "" }}>{t("guestNote")}</RowNote>;
 	const configure = readOnly ? undefined : held.can.configure;
 	if (configure === undefined)
 		return (

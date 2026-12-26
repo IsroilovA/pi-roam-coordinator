@@ -1,61 +1,103 @@
 // The coordinator plugin on a session's worker: a part on the Coordinator of the workspace the session is in (the nearest
 // one held, living right above the session). It gives the coordinator's own session the thread tools (`tools.ts`), any
-// other session there the tool noting where it stands, each its prompt section (`prompts.ts`), and reports the end of
-// each run of a thread's main conversation to the server (`report.ts`), which hands it to the coordinator.
+// other session there the tool noting where it stands, each its prompt section (`prompts.ts`), and tells the server
+// when a run of the main conversation ended; what came of it the server reads itself (`thread-history.ts`).
 //
 // A session elsewhere (also one in a place below the Coordinator's) gets nothing of that, and so do subagents: they
-// work for their session's main agent. Every session gets the make tool (`make-tool.ts`), so an agent sets one up for
-// someone.
+// work for their session's main agent. One someone made Private is told where it is; nothing of what it does is read. Every
+// session whose place allows it gets the tool that makes a coordinator (`make-tool.ts`).
 
-import { defineFacet, SessionRequests, sessionOf, withTicks } from "@earendil-works/pi-roam/v1";
+import { agentKind, agentTool, defineFacet, sessionOf, Workspace, withTicks } from "@earendil-works/pi-roam/v1";
 import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
-import { chord, GenerationTask, hook, type PromptSection } from "@earendil-works/pi-roam/v1/worker";
+import { chord, GenerationTask, hook, type PromptSection, ToolTask } from "@earendil-works/pi-roam/v1/worker";
 import {
+	againAll,
 	againWhen,
 	getThingWith,
 	type HarnessPart,
 	type HeldThing,
 	type SessionObjects,
+	switchedTools,
+	switchesTools,
 	thingHarness,
-	workspaceTools,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import { CoordinatedWorkspace, CoordinatorKind } from "./contract.ts";
+import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
 import { coordinatorText, privateText, threadText } from "./prompts.ts";
-import { reportOf } from "./report.ts";
+import { serveThreadHistory } from "./thread-history.ts";
 import { coordinatorTools, noteTool } from "./tools.ts";
 
 type HeldCoordinator = HeldThing<typeof CoordinatorKind>;
 
-export default defineFacet((_host, self) => {
-	workspaceTools(self, CoordinatedWorkspace, {
-		description: "Coordinators: places where one conversation hands work to threads.",
-		tools: ({ here }) => [makeTool(here)],
+/** The namespace of the tool making a coordinator: its workspace kind's agent form. */
+const COORDINATORS = {
+	name: agentKind(CoordinatedWorkspace.name),
+	description: "Coordinators: places where one conversation hands work to threads.",
+};
+
+/** The tool that asks a person something. */
+const ASK = agentTool(Workspace.name, "ask");
+
+/** The most questions remembered whole: those of the run under way; the history keeps the start of older ones. */
+const QUESTIONS_MAX = 50;
+
+export default defineFacet((host, self) => {
+	/** The whole arguments of the calls that asked a person something, by the call: the history cuts long ones. */
+	const questions = new Map<string, string>();
+	serveThreadHistory(host, (call) => questions.get(call));
+	const asked = hook(ToolTask, {
+		beforeTool: (call) => {
+			if (call.name !== ASK) return undefined;
+			questions.set(call.id, JSON.stringify(call.arguments));
+			for (const oldest of questions.keys()) if (questions.size > QUESTIONS_MAX) questions.delete(oldest);
+			return undefined;
+		},
+	});
+	let here: SessionObjects["here"] | undefined;
+	switchedTools(self, CoordinatorToolsKind, [makeTool(() => here)], COORDINATORS);
+	switchesTools(self, CoordinatorToolsKind, {
+		description: "Which tools for making coordinators the agents of a place have.",
+		names: COORDINATOR_SWITCHES,
+		seed: "Coordinator tools",
+		// No tool of its own: the place where a part is handed the session's objects, which `make` needs. (A second part
+		// on the same kind is refused, and a function for the switched tools came after Pi Roam 1.12.)
+		own: (objects) => {
+			here = objects.here;
+			return [];
+		},
 	});
 	thingHarness(self, CoordinatorKind, (things, objects) => {
 		const held = things.at(-1);
-		return held === undefined || held.depth !== 1 ? {} : partOf(held, objects);
+		return held === undefined || held.depth !== 1 ? {} : partOf(held, objects, asked);
 	});
 });
 
-/** What a session right below the Coordinator `held` gets, by its role there. */
-function partOf(held: HeldCoordinator, objects: SessionObjects): HarnessPart {
+type Asked = NonNullable<HarnessPart["hooks"]>[number];
+
+/** What a session right below the Coordinator `held` gets, by its role there; `asked` remembers a thread's questions. */
+function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Asked): HarnessPart {
 	const session = withTicks(held.ref, "read")?.session;
 	// Not read yet, or taken away: nothing until the grant gives it.
 	if (session === undefined) return {};
 	const role = roleOf(held, objects);
-	// The coordinator's session is made after its thing: the role is known once it is recorded.
-	const again = againWhen([session], (now) => now);
+	// The role follows whose session is the coordinator's, known once it is made, and whether this one is Private.
+	const again = againAll(
+		againWhen([session], (now) => now),
+		againWhen([objects.here.info], (info) => info.present && info.private),
+	);
 	switch (role) {
 		case "none":
 			return { again };
+		case "private":
+			// Its runs' ends too: the server reads nothing of it and lets go of what it kept.
+			return { again, prompt: [sectionOf(held, objects)], hooks: [ending(held, objects)] };
 		case "coordinator":
 			return {
 				again,
 				description: "The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve.",
 				tools: coordinatorTools(held.thing),
 				prompt: [sectionOf(held, objects)],
-				hooks: [reporting(held, objects)],
+				hooks: [ending(held, objects)],
 			};
 		case "thread":
 			return {
@@ -63,16 +105,21 @@ function partOf(held: HeldCoordinator, objects: SessionObjects): HarnessPart {
 				description: "The workspace's coordinator: note in one line where your work stands.",
 				tools: [noteTool(held.thing)],
 				prompt: [sectionOf(held, objects)],
-				hooks: [reporting(held, objects)],
+				hooks: [asked, ending(held, objects)],
 			};
 	}
 }
 
-/** Whether the session is the coordinator's own, one of its threads, or neither yet (`none`: no coordinator known). */
-function roleOf({ ref }: HeldCoordinator, { here }: SessionObjects): "coordinator" | "thread" | "none" {
+/**
+ * Whether the session is the coordinator's own, one of its threads, one its people made Private, or none of these yet
+ * (`none`: no coordinator known).
+ */
+function roleOf({ ref }: HeldCoordinator, { here }: SessionObjects): "coordinator" | "thread" | "private" | "none" {
 	const session = withTicks(ref, "read")?.session.value ?? null;
+	const info = here.info.value;
 	if (session === null) return "none";
-	return session === sessionOf(here.info.value.workspace) ? "coordinator" : "thread";
+	if (session === sessionOf(info.workspace)) return "coordinator";
+	return info.present && info.private ? "private" : "thread";
 }
 
 /** The main conversation's section: how the coordinator works, or what a thread is there. */
@@ -80,37 +127,36 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 	return {
 		key: "coordinator",
 		render: ({ conversationId }) => {
-			if (!isMain(conversationId, objects)) return undefined;
 			const read = withTicks(held.ref, "read");
-			if (read === undefined) return undefined;
-			const facts = { goal: read.goal.value, limit: read.limit.value };
-			const info = objects.here.info.value;
+			if (read === undefined || !isMain(conversationId, objects)) return undefined;
+			const goal = read.goal.value ?? "";
 			switch (roleOf(held, objects)) {
 				case "none":
 					return undefined;
+				case "private":
+					return privateText({ goal });
 				case "coordinator":
-					return coordinatorText(facts);
+					return coordinatorText({ goal, limit: read.limit.value ?? 1 });
 				case "thread":
-					return info.present && info.private ? privateText(facts) : threadText(facts);
+					return threadText({ goal });
 			}
 		},
 	};
 }
 
-/** Tells the server how each run of the session's main conversation ended. */
-function reporting(held: HeldCoordinator, objects: SessionObjects) {
+/** Tells the server that a run of the session's main conversation ended. */
+function ending(held: HeldCoordinator, objects: SessionObjects) {
 	return hook(GenerationTask, {
-		onRunEnd: async (end, api, context) => {
+		onRunEnd: async ({ first }, api, context) => {
 			if (!isMain(api.conversationId, objects)) return;
-			const { startedAt, ...report } = await reportOf(end, api, context);
-			const session = sessionOf(objects.here.info.value.workspace);
-			await chord(async (ctx) => {
-				const open = await (await ctx.get(SessionRequests, { session })).page({ closed: false, limit: 100 }, ctx);
-				// One raised before this run was not what it ended with.
-				const asked = open.rows.some(({ raisedAt }) => raisedAt >= startedAt);
-				const args = { ...report, asking: open.rows.length > 0, asked };
-				await (await getThingWith(CoordinatorKind, held.thing, "report", ctx)).reported(args, ctx);
-			}, context);
+			await chord(
+				async (ctx) =>
+					(await getThingWith(CoordinatorKind, held.thing, "report", ctx)).ended(
+						first === undefined ? {} : { from: first },
+						ctx,
+					),
+				context,
+			);
 		},
 	});
 }

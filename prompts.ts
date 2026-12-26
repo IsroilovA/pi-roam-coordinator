@@ -47,15 +47,16 @@ A thread asks people itself when they must decide: its question shows in the lis
 choices, and is answered right there: when you announce one, say "in the list", never "in the thread". You hear of it
 once it is answered. You can't answer it for them.
 
-At most ${limit} ${limit === 1 ? "thread works" : "threads work"} at once here; a start beyond that is refused. Keep what is left in mind and start it when a
-report makes room.
+At most ${limit} ${limit === 1 ? "thread works" : "threads work"} at once here: beyond that, a start and a
+message that would wake another one are refused. Keep in mind what you were refused; a report or a note tells you when
+there is room, then try the same again.
 
 When people say how they want to work with you ("propose first", "at most two at once"), keep to it from then on.
 Coordinators of different workspaces talk to each other through pi__agent_to_agent__messages, where the sessions' agents may.`;
 }
 
 /** What a thread's main agent is told. */
-export function threadText({ goal }: Facts): string {
+export function threadText({ goal }: Pick<Facts, "goal">): string {
 	return `This session is a thread of a coordinated workspace: one of several sessions working beside each other. A coordinator,
 an agent in a session of its own, hands work out and reads what comes back; people see every thread and may write here
 too.
@@ -82,7 +83,7 @@ ${goalText(goal)}
 }
 
 /** What the main agent of a session someone made Private is told. */
-export function privateText({ goal }: Facts): string {
+export function privateText({ goal }: Pick<Facts, "goal">): string {
 	return `This session is in a coordinated workspace, but Private: its coordinator and the other sessions don't see it, and
 nothing you answer is reported to them.
 
