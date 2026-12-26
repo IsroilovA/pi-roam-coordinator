@@ -20,8 +20,9 @@ terminal on the Pi's machine:
 pi-roam plugin install https://github.com/badlogic/pi-roam-coordinator
 ```
 
-It makes nothing by itself. Press its tile on Home, then **New coordinator**; or **+ New** in any place, then
-Coordinator. An agent makes one when asked to, where it may make places.
+It makes no coordinator by itself, only the **Coordinator tools** in the Global settings: the switch for the tool with
+which agents make one. Press its tile on Home, then **New coordinator**; or **+ New** in any place, then Coordinator. An
+agent makes one when asked to, where it may make places.
 
 ## How it works
 
