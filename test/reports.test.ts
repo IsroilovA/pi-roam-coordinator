@@ -708,10 +708,7 @@ describe("the limit", () => {
 		await say(world, tea.session, "Now black tea");
 		await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
-		assert.match(
-			heard,
-			/as many threads work here[\s\S]*There is room for another thread\. Start or tell what was refused\./,
-		);
+		assert.match(heard, /no room, at most[\s\S]*There is room for another thread\. Start or tell what was refused\./);
 		assert.doesNotMatch(heard, /The note is written/);
 	});
 
@@ -768,7 +765,7 @@ describe("the limit", () => {
 		await saidIn(world, thread, (text) => text.includes("sleep 60"), "the thread at work");
 		await assert.rejects(
 			coordinatingAs(tea, (ref, ctx) => ref.start({ title: "Black tea", brief: "Write it" }, ctx)),
-			/as many threads work here/,
+			/no room, at most/,
 		);
 		await tellAs(tea, thread, "Call it Sencha");
 		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
@@ -785,7 +782,7 @@ describe("the limit", () => {
 		await saidIn(world, thread, (text) => text.includes("sleep 8"), "the thread at work");
 		await assert.rejects(
 			coordinatingAs(tea, (ref, ctx) => ref.start({ title: "Black tea", brief: "Write it" }, ctx)),
-			/as many threads work here/,
+			/no room, at most/,
 		);
 		await answeredBy(thread);
 		await saidIn(world, tea.session, (text) => text.includes("finished a run"), "the report");
@@ -802,7 +799,7 @@ describe("the limit", () => {
 		await saidIn(world, thread, (text) => text.includes("sleep 60"), "the thread at work");
 		await assert.rejects(
 			coordinatingAs(tea, (ref, ctx) => ref.start({ title: "Black tea", brief: "Write it" }, ctx)),
-			/as many threads work here/,
+			/no room, at most/,
 		);
 		await holding(world, world.owner, SettingsKind, tea.place, limit, (ref, ctx) =>
 			withTicks(ref, "edit")!.setLimit({ limit: 2 }, ctx),
@@ -829,7 +826,7 @@ describe("the limit", () => {
 		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the first run's report");
 		await say(world, tea.session, "Now black tea");
 		const refused = await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
-		assert.match(refused, /as many threads work here/);
+		assert.match(refused, /no room, at most/);
 		assert.doesNotMatch(refused, /The note is written/);
 		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard the end."), "the last report");
 	});

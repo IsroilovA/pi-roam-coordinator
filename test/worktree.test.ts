@@ -264,7 +264,7 @@ describe("a thread with a worktree", () => {
 	it("is refused at the limit before anything is made", async () => {
 		const tea = await coordinatorIn(repository, 1);
 		await started(tea, { name: "first" }, [callAnswer("bash", { command: "sleep 20" }), "Slept."]);
-		await assert.rejects(started(tea, { name: "second" }), /as many threads work here/);
+		await assert.rejects(started(tea, { name: "second" }), /no room, at most/);
 		assert.deepEqual(left(), { branches: "coordinator/first", folders: 2 });
 	});
 
