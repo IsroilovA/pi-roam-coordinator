@@ -57,6 +57,8 @@ import {
 	type CoordinatorId,
 	CoordinatorKind,
 	type PlaceSettings,
+	type ReportData,
+	ReportEntry,
 	SettingsKind,
 	type ThreadNote,
 } from "../contract.ts";
@@ -320,6 +322,23 @@ export function saidIn(
 		const textOf = (view: unknown) =>
 			((view as ConversationView | null)?.entries ?? []).map((entry) => lineOf(entry)).join("\n");
 		return textOf(await until(feed.view, (view) => test(textOf(view)), within(what, ctx)));
+	});
+}
+
+/** The reports in `tea`'s chat, the oldest first, as people's cards have them; once `test` holds of them. */
+export function reportsAt(
+	world: World,
+	tea: Tea,
+	test: (reports: readonly ReportData[]) => boolean = () => true,
+): Promise<readonly ReportData[]> {
+	return as(world, world.owner, async (ctx) => {
+		const { view } = withTicks((await mainOf(tea.session, ctx)).feed, "read")!;
+		// Casts: the feed's value is Roam's view, which wraps what an entry is drawn from with who sent it.
+		const reportsOf = (now: unknown) =>
+			((now as ConversationView | null)?.entries ?? [])
+				.filter(({ kind }) => kind === ReportEntry.kind)
+				.map(({ data }) => (data as { readonly drawn: ReportData }).drawn);
+		return reportsOf(await until(view, (now) => now !== null && test(reportsOf(now)), within("the reports", ctx)));
 	});
 }
 

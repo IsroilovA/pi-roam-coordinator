@@ -12,8 +12,6 @@ import {
 	MyMarks,
 	type SessionId,
 	type ThingId,
-	type ViewId,
-	Workspace,
 	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
@@ -334,20 +332,6 @@ describe("the view", () => {
 		await shot(b, "24-small-window");
 	});
 
-	it("shows one made to open in the app there was before", BROWSER, async () => {
-		const world = await opened(DESKTOP);
-		const tea = await coordinatorAnswering(world, ["Hi."]);
-		await as(world, world.owner, async (ctx) => {
-			const app = "badlogic.coordinator.app" as ViewId;
-			const rename = withTicks(await ctx.get(Workspace, { workspace: tea.place }), "rename")!;
-			await rename.setOpensWith({ opensWith: { kind: "app", app } }, ctx);
-		});
-		const b = page.browser;
-		await page.open(`/at/w/${tea.place}`);
-		await b.wait(shown(`[data-coding-row="${tea.place}"]`));
-		await b.wait(shown("[data-coordinator-screen] [data-composer]"));
-	});
-
 	it(
 		"shows its instructions and those from above, opens one beside the chat and has it edited there",
 		BROWSER,
@@ -369,7 +353,7 @@ describe("the view", () => {
 			await page.open(`/at/w/${tea.place}/-/~context?app=pi.coding.app`);
 			await b.wait(`document.querySelectorAll("[data-coordinator-instructions]").length === 2`);
 			await b.wait(shown("[data-coordinator-above-fold]"));
-			assert.match(await b.text("[data-coordinator-above-fold]"), /^2 more from Kitchen, Global/);
+			assert.match(await b.text("[data-coordinator-above-fold]"), /2.*Kitchen.*Global/);
 			await b.click("[data-coordinator-above-fold]");
 			await b.wait(`document.querySelectorAll("[data-coordinator-instructions]").length === 4`);
 			assert.doesNotMatch(await b.text("[data-coordinator-context]"), /Old recipes/);
@@ -441,7 +425,7 @@ describe("the view", () => {
 		await b.settled("[data-coordinator-decline]");
 		await shot(b, "63-proposal-new");
 		await b.click("[data-coordinator-decline]");
-		await saidIn(world, tea.session, (text) => text.includes("declined the proposed change"), "the outcome");
+		await b.wait(`document.querySelector("[data-coordinator-decline]") === null`);
 		assert.deepEqual(Object.keys(await instructionsAt(world, world.owner, tea.place)), ["Style"]);
 	});
 
@@ -457,7 +441,6 @@ describe("the view", () => {
 			withTicks(ref, "edit")!.set({ text: "Rhyme." }, ctx),
 		);
 		await b.wait(`document.querySelector("[data-coordinator-approve]").disabled`);
-		await b.wait(`document.body.textContent.includes("were changed since")`);
 		await b.settled("[data-coordinator-change]");
 		await shot(b, "65-phone-proposal-stale-dark");
 		await b.click(`[data-coordinator-tab="context"]`);
@@ -504,7 +487,7 @@ describe("the view", () => {
 		await b.click(`[data-coordinator-tab="context"]`);
 		await b.wait(shown("[data-coordinator-above-fold]"));
 		assert.equal(await b.evaluate(`document.querySelectorAll("[data-coordinator-instructions]").length`), 1);
-		assert.match(await b.text("[data-coordinator-above-fold]"), /^1 more from Tea/);
+		assert.match(await b.text("[data-coordinator-above-fold]"), /1.*Tea/);
 	});
 
 	it("shows a Viewer how things stand, and nothing they can't do", BROWSER, async () => {

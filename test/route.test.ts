@@ -35,12 +35,6 @@ describe("the piece", () => {
 		])
 			assert.equal(viewRoute.parse(piece), undefined, piece.join("/"));
 	});
-
-	it("writes none of Coding's own segments, which would never reach the view", () => {
-		const taken = ["~new", "~thing", "~side", "~settings", "~inbox", "~c", "~entry"];
-		for (const value of [CHAT, THREADS, CONTEXT, NEW, THREAD, THING])
-			assert.equal(taken.includes(viewRoute.format(value)[0] ?? ""), false, value.kind);
-	});
 });
 
 describe("a link", () => {

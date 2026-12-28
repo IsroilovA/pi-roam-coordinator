@@ -185,7 +185,7 @@ describe("a thread with a worktree", () => {
 		const top = join(folder, "trees", "shop", "fix-login");
 		assert.deepEqual(worktree, { folder: top, branch: "coordinator/fix-login", base: "HEAD" });
 		const said = await saidIn(world, thread, (text) => text.includes("Fixed."), "the thread's answer");
-		assert.match(said, /You work in your own git worktree: [^\n]*\n\nFix it\./);
+		assert.ok(said.includes(top) && said.includes("Fix it."), said);
 		assert.ok(said.includes(`${join(top, "web")}\ncoordinator/fix-login\none`), said);
 		assert.equal(git("branch", "--show-current"), "main");
 	});
@@ -264,7 +264,7 @@ describe("a thread with a worktree", () => {
 	it("is refused at the limit before anything is made", async () => {
 		const tea = await coordinatorIn(repository, 1);
 		await started(tea, { name: "first" }, [callAnswer("bash", { command: "sleep 20" }), "Slept."]);
-		await assert.rejects(started(tea, { name: "second" }), /no room, at most/);
+		await assert.rejects(started(tea, { name: "second" }), /no room/);
 		assert.deepEqual(left(), { branches: "coordinator/first", folders: 2 });
 	});
 

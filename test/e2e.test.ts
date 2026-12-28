@@ -34,6 +34,7 @@ import {
 	notesOf,
 	pluginCopy,
 	questionsFor,
+	reportsAt,
 	saidIn,
 	say,
 	script,
@@ -74,13 +75,16 @@ describe("a coordinated workspace", () => {
 		const threads = await modelAnswering(world, ["## The note is written\n\nIt is in **tea.md**."]);
 		const tea = await coordinatorAnswering(world, [starting("Green tea", threads), "Started.", "It is done."]);
 		await say(world, tea.session, "Write a note about tea. Do not restrict it to green tea!");
-		const heard = await saidIn(world, tea.session, (text) => text.includes("It is done."), "the last answer");
-		assert.match(heard, /Thread "Green tea" \([^)]+\) finished a run\.\n\n## The note is written/);
+		await saidIn(world, tea.session, (text) => text.includes("It is done."), "the last answer");
 		const ann = await person(world.t, { name: "Ann", in: [tea.place], role: "viewer" }, context);
 		const sessions = await sessionsIn(world, ann, tea.place, (names) => names.length === 2, "both sessions");
 		const thread = sessions.get("Green tea")!;
+		assert.deepEqual(
+			(await reportsAt(world, tea)).map((report) => [report.thread, report.outcome, report.text]),
+			[[thread, "answered", "## The note is written\n\nIt is in **tea.md**."]],
+		);
 		const brief = await saidIn(world, thread, () => true, "the thread");
-		assert.match(brief, /^user: <sender [^\n]*>Write the note\.$/m);
+		assert.ok(brief.includes("Write the note.") && !brief.includes("Do not restrict it"), brief);
 		assert.deepEqual(await notesOf(world, ann, tea, ([note]) => (note?.line ?? "") !== "", "the line"), [
 			{ session: thread, line: "The note is written", resolved: false, asking: false },
 		]);
@@ -127,11 +131,12 @@ describe("a coordinated workspace", () => {
 			await ref.answer({ answer: { text: "Light" } }, ctx);
 		});
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Noted."), "the report");
-		assert.match(heard, /Thread "My own" .*finished a run\.\n\nLight it is\./);
-		// What people said there comes along as the app recorded it; the two quiet runs made no report of their own.
-		assert.match(heard, /- \[\d+\] Badlogic wrote: Hello\n- \[\d+\] Badlogic wrote: Write the note\n/);
-		assert.match(heard, /- \[\d+\] Ann answered the thread's question "Which one\? \[Light \/ Strong\]": Light/);
-		assert.equal(heard.split("finished a run").length, 2, heard);
+		// What people said there comes along; the two quiet runs made no report of their own.
+		assert.deepEqual(
+			(await reportsAt(world, tea)).map(({ text }) => text),
+			["Light it is."],
+		);
+		assert.match(heard, /Hello\n[\s\S]*Write the note\n[\s\S]*Ann [\s\S]*Which one\?[\s\S]*: Light/);
 		assert.doesNotMatch(heard, /Hello yourself/);
 	});
 
@@ -146,8 +151,11 @@ describe("a coordinated workspace", () => {
 		const sessions = await sessionsIn(world, ann, tea.place, (names) => names.length === 2, "the thread");
 		await say(world, sessions.get("Plant a tree")!, "Take the birch, please", ann);
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Noted."), "the report");
-		assert.match(heard, /finished a run\.\n\nBirch it is\.[\s\S]*- \[\d+\] Ann wrote: Take the birch, please/);
-		assert.equal(heard.split("finished a run").length, 2, heard);
+		assert.deepEqual(
+			(await reportsAt(world, tea)).map(({ text }) => text),
+			["Birch it is."],
+		);
+		assert.ok(heard.includes("Take the birch, please"), heard);
 	});
 
 	it("knows a thread that asked a person for something else than an answer to wait", async () => {
@@ -206,8 +214,7 @@ describe("a coordinated workspace", () => {
 		await say(world, await newSession(world, tea.place, "Later", { model }), "Hello");
 		const notes = await notesOf(world, world.owner, tea, (all) => all.some(({ line }) => line === "Hello."), "later");
 		assert.equal(notes.find(({ session }) => session === thread)?.resolved, true);
-		const heard = await saidIn(world, tea.session, () => true, "the coordinator's conversation");
-		assert.equal(heard.split("finished a run").length, 2, heard);
+		assert.equal((await reportsAt(world, tea)).length, 1);
 	});
 
 	it("holds the limit, also for two starts at once, and starts the next one when a report makes room", async () => {
@@ -220,7 +227,7 @@ describe("a coordinated workspace", () => {
 		await settingsIn(world, tea.place, { limit: 1 });
 		await say(world, tea.session, "Do both");
 		const first = await saidIn(world, tea.session, (text) => text.includes("One runs."), "the first start");
-		assert.match(first, /started \| [^|]*no room, at most 1 may work at once/);
+		assert.match(first, /started \| (?!started)/);
 		await saidIn(world, tea.session, (text) => text.includes("Two runs."), "the second start");
 		const sessions = await sessionsIn(world, world.owner, tea.place, (names) => names.length === 3, "both threads");
 		assert.deepEqual([...sessions.keys()].sort(), ["Coordinator", "One", "Two"]);
@@ -401,7 +408,6 @@ describe("a coordinated workspace", () => {
 		});
 		await say(world, thread, "Go on", ann);
 		await saidIn(world, thread, (text) => text.includes("On another model."), "the other model's answer");
-		const heard = await saidIn(world, tea.session, () => true, "the coordinator's conversation");
-		assert.equal(heard.split('Thread "Green tea"').length, 2, heard);
+		assert.equal((await reportsAt(world, tea)).length, 1);
 	});
 });

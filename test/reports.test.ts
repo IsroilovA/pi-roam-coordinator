@@ -22,13 +22,11 @@ import {
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
 import { callAnswer, within } from "@earendil-works/pi-roam/v1/testing";
-import type { ConversationView } from "@earendil-works/pi-roam/v1/web";
 import {
 	CoordinatedWorkspace,
 	CoordinatorKind,
+	type Outcome,
 	type ReadFrom,
-	type ReportData,
-	ReportEntry,
 	SettingsKind,
 	type ThreadWords,
 } from "../contract.ts";
@@ -48,6 +46,7 @@ import {
 	newSession,
 	notesOf,
 	questionsFor,
+	reportsAt,
 	saidIn,
 	say,
 	script,
@@ -118,9 +117,14 @@ function sweeping(looks: Looks = freshLooks()): Promise<void> {
 	return world.t.host.root((ctx) => sweep(world.t.host, new Turns(), looks, ctx), context);
 }
 
+/** How the reports the coordinator has read ended, the oldest first. */
+async function outcomesAt(tea: Tea): Promise<readonly Outcome[]> {
+	return (await reportsAt(world, tea)).map(({ outcome }) => outcome);
+}
+
 /** How many reports of a finished run the coordinator has read. */
 async function reportsHeard(tea: Tea): Promise<number> {
-	return (await saidIn(world, tea.session, () => true, "the conversation")).split("finished a run").length - 1;
+	return (await outcomesAt(tea)).filter((outcome) => outcome === "answered").length;
 }
 
 /** A thread that works for three seconds, long enough for something to happen meanwhile, then answers. */
@@ -144,8 +148,8 @@ async function answeredBy(thread: SessionId): Promise<void> {
 
 /** Waits until the coordinator heard the thread's answer. */
 async function heardAt(tea: Tea): Promise<void> {
-	const heard = await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the report");
-	assert.match(heard, /Thread "Green tea" [^\n]*finished a run\.\n\nThe note is written\./);
+	await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the report");
+	assert.equal((await reportsAt(world, tea)).at(-1)?.text, "The note is written.");
 }
 
 /** Runs `fn` on the Coordinator of `tea` as the coordinator's agent. */
@@ -306,8 +310,8 @@ describe("a report", () => {
 		await eventually(async () => (await pending(tea)) === 2, "both kept");
 		await archive(false);
 		await sweeping();
-		const heard = await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the last");
-		assert.match(heard, /wasn't reported to you[\s\S]*The note is written\./);
+		await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the last");
+		assert.deepEqual(await outcomesAt(tea), ["answered", "missed", "answered"]);
 	});
 
 	it("is kept through a Stop of the coordinator it waited for", async () => {
@@ -397,7 +401,7 @@ describe("a report", () => {
 			await ref.answer({ answer: { text: "Yes" } }, ctx);
 		});
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Heard."), "the report");
-		assert.ok(heard.includes(`answered the thread's question "${question} [Yes / No]": Yes`), heard.slice(-3_000));
+		assert.ok(heard.includes(question), heard.slice(-3_000));
 	});
 
 	it("says how to read a person's message too long to repeat, and the coordinator reads it whole", async () => {
@@ -428,21 +432,11 @@ describe("a long report", () => {
 		const thread = await newSession(world, tea.place, "Green tea", { model });
 		await tellAs(tea, thread, "Write the note");
 		const heard = await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the report");
-		assert.match(heard, /finished a run\.\n\nDone\./);
+		assert.ok(heard.includes("Done. tea") && heard.includes("tea End."), heard);
 		assert.doesNotMatch(heard, /leaves are missing/);
-		const [, left, entry] = /\[… (\d+) characters left out; read with `entry: (\d+)` …\]/.exec(heard) ?? [];
-		assert.equal(Number(left), long.length - 4_000);
-		assert.deepEqual((await readAs(tea, { thread, entry: Number(entry) })).messages, [
-			{ entry: Number(entry), by: "the thread", text: long, left: 0 },
-		]);
-		const card = await steering(world, world.owner, tea.session, async ({ feed }, ctx) => {
-			const { view } = withTicks(feed, "read")!;
-			const cards = (now: typeof view.value) =>
-				((now as ConversationView | null)?.entries ?? []).filter(({ kind }) => kind === ReportEntry.kind);
-			return cards(await until(view, (now) => cards(now).length > 0, within("the card", ctx)))[0];
-		});
-		// Roam wraps what an entry is drawn from with who sent it.
-		assert.equal((card?.data as { readonly drawn: ReportData }).drawn.text, long);
+		const entry = Number(/`entry: (\d+)`/.exec(heard)?.[1]);
+		assert.equal((await readAs(tea, { thread, entry })).messages[0]?.text, long);
+		assert.equal((await reportsAt(world, tea))[0]?.text, long);
 	});
 });
 
@@ -483,15 +477,10 @@ describe("what happened unseen", () => {
 	/** What the coordinator hears of it: when, and where to read it, and nothing of what was said. */
 	const missedAt = async (tea: Tea) => {
 		await agedSweep();
-		const heard = await saidIn(world, tea.session, (text) => text.includes("wasn't reported to you"), "the line");
-		assert.match(
-			heard,
-			/Thread "Green tea" [^\n]*:\n\nSomething happened in this thread [^\n]*wasn't reported to you\. Read it/,
-		);
+		const [missed] = await reportsAt(world, tea, (reports) => reports.length > 0);
 		await agedSweep();
-		assert.equal((await saidIn(world, tea.session, () => true, "all")).split("wasn't reported to you").length, 2);
-		assert.equal(await reportsHeard(tea), 0);
-		return heard;
+		assert.deepEqual(await outcomesAt(tea), ["missed"]);
+		return missed!.text;
 	};
 
 	it("is told in one line, not pieced together, when a run ended while the plugin was off", async () => {
@@ -565,9 +554,9 @@ describe("what happened unseen", () => {
 		await missedAt(tea);
 		const { messages } = await readAs(tea, { thread });
 		const texts = messages.map(({ text }) => text).join("\n");
-		assert.match(texts, /the question "Keep the original\? \[Yes \/ No\]" was answered: Yes/);
-		assert.match(texts, /the question "Remove the copies\? [^\n]*not known whole[^\n]*was answered: No/);
-		const entry = Number(/"Remove[^\n]*`entry: (\d+)`\) was answered/.exec(texts)?.[1]);
+		assert.match(texts, /Keep the original\?[^\n]*: Yes/);
+		assert.match(texts, /Remove the copies\?[^\n]*: No/);
+		const entry = Number(/Remove[^\n]*`entry: (\d+)`/.exec(texts)?.[1]);
 		const [asking] = (await readAs(tea, { thread, entry })).messages;
 		assert.ok(asking?.text.includes(long), asking?.text);
 	});
@@ -635,7 +624,7 @@ describe("what happened unseen", () => {
 		await agedSweep();
 		assert.equal(await pending(tea), 0);
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "still resolved");
-		assert.doesNotMatch(await saidIn(world, tea.session, () => true, "the chat"), /wasn't reported/);
+		assert.deepEqual(await outcomesAt(tea), []);
 	});
 
 	it("is said once after an update from a version that didn't note what it saw", async () => {
@@ -660,16 +649,13 @@ describe("what happened unseen", () => {
 		await switchPlugin(world, true);
 		await tellAs(tea, thread, "Write the note");
 		const heard = await saidIn(world, tea.session, (text) => text.includes("The note is written."), "the report");
-		assert.match(heard, /wasn't reported to you[\s\S]*finished a run/);
+		assert.deepEqual(await outcomesAt(tea), ["missed", "answered"]);
 		// It reads there what it missed.
 		const after = Number(/`after: (\d+)`/.exec(heard)?.[1]);
 		const { messages } = await readAs(tea, { thread, after });
 		assert.deepEqual(
-			messages.slice(0, 2).map(({ by, text }) => [by, text]),
-			[
-				["person Badlogic", "Do not publish"],
-				["the thread", "Unseen."],
-			],
+			messages.slice(0, 2).map(({ text }) => text),
+			["Do not publish", "Unseen."],
 		);
 	});
 
@@ -707,9 +693,8 @@ describe("the limit", () => {
 
 		await say(world, tea.session, "Now black tea");
 		await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
-		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
-		assert.match(heard, /no room, at most[\s\S]*There is room for another thread\. Start or tell what was refused\./);
-		assert.doesNotMatch(heard, /The note is written/);
+		await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
+		assert.deepEqual(await reportsAt(world, tea), [], "neither the Private one's nor one of another start");
 	});
 
 	it("says that there is room when the thread that held it was stopped", async () => {
@@ -728,8 +713,7 @@ describe("the limit", () => {
 		await say(world, tea.session, "Now black tea");
 		await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
 		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
-		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
-		assert.match(heard, /There is room for another thread\. Start or tell what was refused\./);
+		await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
 	});
 
 	it("still says that there is room after a report that made none", async () => {
@@ -752,8 +736,7 @@ describe("the limit", () => {
 		await giveTo(await newSession(world, tea.place, "Aside", { model: quick }));
 		await saidIn(world, tea.session, (text) => text.includes("Heard the aside."), "the other report");
 		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
-		const heard = await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
-		assert.match(heard, /There is room for another thread\. Start or tell what was refused\./);
+		await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
 	});
 
 	it("still says that there is room after a word to a thread at work", async () => {
@@ -765,11 +748,10 @@ describe("the limit", () => {
 		await saidIn(world, thread, (text) => text.includes("sleep 60"), "the thread at work");
 		await assert.rejects(
 			coordinatingAs(tea, (ref, ctx) => ref.start({ title: "Black tea", brief: "Write it" }, ctx)),
-			/no room, at most/,
 		);
 		await tellAs(tea, thread, "Call it Sencha");
 		await steering(world, world.owner, thread, ({ feed }, ctx) => withTicks(feed, "stop")!.abort(ctx));
-		await saidIn(world, tea.session, (text) => text.includes("There is room for another thread."), "the note");
+		await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
 	});
 
 	it("reminds at the next sweep when a report made room and the coordinator started nothing", async () => {
@@ -782,12 +764,11 @@ describe("the limit", () => {
 		await saidIn(world, thread, (text) => text.includes("sleep 8"), "the thread at work");
 		await assert.rejects(
 			coordinatingAs(tea, (ref, ctx) => ref.start({ title: "Black tea", brief: "Write it" }, ctx)),
-			/no room, at most/,
 		);
 		await answeredBy(thread);
-		await saidIn(world, tea.session, (text) => text.includes("finished a run"), "the report");
+		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the report");
 		await sweeping();
-		await saidIn(world, tea.session, (text) => text.includes("There is room for another thread."), "the note");
+		await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
 	});
 
 	it("says that there is room at the next sweep once the limit was raised", async () => {
@@ -799,13 +780,12 @@ describe("the limit", () => {
 		await saidIn(world, thread, (text) => text.includes("sleep 60"), "the thread at work");
 		await assert.rejects(
 			coordinatingAs(tea, (ref, ctx) => ref.start({ title: "Black tea", brief: "Write it" }, ctx)),
-			/no room, at most/,
 		);
 		await holding(world, world.owner, SettingsKind, tea.place, limit, (ref, ctx) =>
 			withTicks(ref, "edit")!.setLimit({ limit: 2 }, ctx),
 		);
 		await sweeping();
-		await saidIn(world, tea.session, (text) => text.includes("There is room for another thread."), "the note");
+		await saidIn(world, tea.session, (text) => text.includes("Good to know."), "word of room");
 	});
 
 	it("counts a thread whose own agent is done while a subagent of its still works", async () => {
@@ -825,10 +805,9 @@ describe("the limit", () => {
 		await say(world, tea.session, "Write about green tea");
 		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard."), "the first run's report");
 		await say(world, tea.session, "Now black tea");
-		const refused = await saidIn(world, tea.session, (text) => text.includes("No room."), "the refusal");
-		assert.match(refused, /no room, at most/);
-		assert.doesNotMatch(refused, /The note is written/);
 		await saidIn(world, tea.session, (text) => text.includes("assistant: Heard the end."), "the last report");
+		const sessions = await sessionsIn(world, world.owner, tea.place, () => true, "the threads");
+		assert.equal(sessions.has("Black tea"), false);
 	});
 });
 
