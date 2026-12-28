@@ -40,10 +40,12 @@ places.
 - **Reports:** when a thread's run ends, the coordinator reads its answer and checks it against what was asked. The chat
   shows a line with links to the thread and to what it made. A thread that only answered you in itself reports nothing,
   but the next report says what people wrote and answered there.
+  Of an answer longer than 4,000 characters the coordinator gets the start and the end, and reads the rest in the thread
+  when it needs it; the chat has all of it.
   A report comes once per run and waits while it can't be told: the coordinator's session is archived or elsewhere, or
   the thread is Private.
-- **Worktrees:** a thread that changes code gets a git worktree of its own, on a new branch `coordinator/<name>`, made
-  before the thread starts; the coordinator decides which threads need one. The branch starts from what is checked out in
+- **Worktrees:** to change code in parallel with other threads, a thread gets a git worktree of its own, on a new branch
+  `coordinator/<name>`, made before the thread starts; the coordinator decides which threads need one. The branch starts from what is checked out in
   the threads' folder, or from a branch, tag or commit you name, which stays as it is. Nothing is fetched, and changes
   you haven't committed don't come along.
 - **Threads at once** is how many threads of a coordinator may work at the same time, 4 at first, kept by the server.
@@ -60,7 +62,8 @@ places.
   and from Global apply here too, folded there with where they are from, and are changed where they live.
 - **Ask for a change in the chat** ("from now on, British English in every note") and the coordinator proposes it: a card
   shows the new text and what it replaces, and it is written only once an Editor approves it. It can propose changes only
-  of this coordinator's own instructions, and nothing is written when they were changed or deleted meanwhile.
+  of this coordinator's own instructions, and nothing is written when they were changed or deleted meanwhile. It hears of
+  a change that isn't written; one that is, it reads with its instructions.
 - **Set up** opens the place's Settings: models, machines and the rest are Roam's own. With a plugin
   installed that draws places and their settings, it may open there instead.
 
@@ -112,7 +115,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 
 `badlogic__coordinator__workspace__make({ workspace, name, instructions?, location?, private? })` makes a coordinator, from any
 session, with `instructions` only where that session's agents are Admin, as Pi asks of agents making any; a place's **Coordinator tools** switch it off for the agents there. A coordinator's own session has `start`,
-`tell`, `look`, `answers`, `read`, `message`, `stop`, `resolve` and `propose` in `badlogic__coordinator__coordinator`, a thread
+`tell`, `look`, `read`, `stop`, `resolve` and `propose` in `badlogic__coordinator__coordinator`, a thread
 has `note`; `api("badlogic__coordinator__coordinator")` describes them.
 
 ## Develop

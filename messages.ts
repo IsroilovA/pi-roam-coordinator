@@ -22,6 +22,7 @@ export const messages = coordinatorPlugin.messages({
 		proposalTitle: "Change of instructions",
 		proposalNew: (name: string) => `New instructions “${name}”`,
 		proposalChange: (name: string) => `Change “${name}”`,
+		proposalApproved: "Approved",
 		proposalStale: "These instructions were changed since. Decline, and ask for it again.",
 		proposalGone: "These instructions aren't here any more. Decline, and ask for new ones.",
 		proposalNotYours: "Only an Editor of the coordinator can change its instructions.",
@@ -65,7 +66,7 @@ export const messages = coordinatorPlugin.messages({
 		cardStop: "Stopped a thread",
 		cardResolve: "Resolved a thread",
 		cardLook: "Looked at the threads",
-		cardAnswers: "Read a thread's answers",
+		cardRead: "Read a thread",
 		cardNote: "Noted where it stands",
 		stopped: "Stopped",
 		firstWords:
@@ -111,6 +112,7 @@ export const messages = coordinatorPlugin.messages({
 		proposalTitle: "Änderung der Anweisungen",
 		proposalNew: (name: string) => `Neue Anweisungen „${name}“`,
 		proposalChange: (name: string) => `„${name}“ ändern`,
+		proposalApproved: "Genehmigt",
 		proposalStale: "Diese Anweisungen wurden inzwischen geändert. Lehne ab und bitte noch einmal darum.",
 		proposalGone: "Diese Anweisungen gibt es hier nicht mehr. Lehne ab und bitte um neue.",
 		proposalNotYours: "Nur Bearbeiter des Koordinators können seine Anweisungen ändern.",
@@ -154,7 +156,7 @@ export const messages = coordinatorPlugin.messages({
 		cardStop: "Einen Thread gestoppt",
 		cardResolve: "Einen Thread erledigt",
 		cardLook: "Die Threads angesehen",
-		cardAnswers: "Antworten eines Threads gelesen",
+		cardRead: "Einen Thread gelesen",
 		cardNote: "Den Stand notiert",
 		stopped: "Gestoppt",
 		firstWords:

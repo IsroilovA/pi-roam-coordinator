@@ -4,7 +4,7 @@
 import { type EpochMs, epochOf, NO_TIME } from "@earendil-works/pi-roam/v1";
 import { inputAuthor, saidParts } from "@earendil-works/pi-roam/v1/harness";
 import type { EntryRecord } from "@earendil-works/pi-roam/v1/worker";
-import type { Asked, Question, Run, Said } from "./run.ts";
+import { type Asked, NO_ANSWER, type Question, type Run, type Said } from "./run.ts";
 import { keepEnds, quoted } from "./words.ts";
 
 /** Roam's own entries for a question: raised, and settled. */
@@ -26,13 +26,14 @@ export type Source = {
 };
 
 /** What `readRun` finds in a run's entries. */
-export type Read = Pick<Run, "said" | "asks" | "work" | "news"> & { readonly text: string };
+export type Read = Pick<Run, "said" | "asks" | "work" | "news" | "answer"> & { readonly text: string };
 
 /** Reads a run's `entries`, the oldest first. */
 export async function readRun(entries: readonly EntryRecord[], source: Source): Promise<Read> {
 	const said: Said[] = [];
 	const asks: Question[] = [];
 	let text = "";
+	let answer = NO_ANSWER;
 	let worked = false;
 	for (const entry of entries) {
 		const message = entry.model?.[0];
@@ -45,13 +46,17 @@ export async function readRun(entries: readonly EntryRecord[], source: Source): 
 			const kept = keepEnds(wordsOf(entry), WROTE_MAX);
 			said.push({ kind: "wrote", entry: entry.id, name: author.name, ...kept });
 		} else if (author !== undefined || isInput(entry)) worked = true;
-		else if (message?.role === "assistant") text = textOf(message.content);
+		else if (message?.role === "assistant") {
+			text = textOf(message.content);
+			answer = entry.id;
+		}
 	}
 	// A question's end is work to go on with, but one taken back by the thread, or that nobody is left to answer.
 	const closed = said.some((one) => one.kind === "settled" && one.status === "closed");
 	const work = worked || said.some((one) => one.kind === "settled" && one.status !== "closed");
 	return {
 		text: keepEnds(text, ANSWER_MAX).text,
+		answer,
 		said,
 		asks,
 		// A run with no input of its own goes on with work of before.
@@ -172,11 +177,15 @@ export async function spokenIn(
 		return { by: "app", text: `the question ${quoted(await askedIn(entry, source))} was ${how}` };
 	}
 	const text = wordsOf(entry);
-	if (text === "") return undefined;
+	const speaks = entry.model?.[0]?.role === "assistant" || isInput(entry);
+	return text === "" || !speaks ? undefined : { by: speakerOf(entry), text };
+}
+
+/** Who speaks in `entry`: a person or an agent by name, the thread itself, or the app. */
+export function speakerOf(entry: EntryRecord): string {
 	const author = inputAuthor(entry);
-	if (author !== undefined) return { by: `${author.kind} ${author.name}`, text };
-	if (entry.model?.[0]?.role === "assistant") return { by: "the thread", text };
-	return isInput(entry) ? { by: "app", text } : undefined;
+	if (author !== undefined) return `${author.kind} ${author.name}`;
+	return entry.model?.[0]?.role === "assistant" ? "the thread" : "app";
 }
 
 /** All of `entry`, for whoever reads it whole: its words, and the calls it made, where a long question stands. */

@@ -105,7 +105,7 @@ async function busy(world: World): Promise<Tea & { readonly black: SessionId; re
 	]);
 	const slow = await modelAnswering(world, [callAnswer("bash", { command: "sleep 240" })]);
 	const start = (title: string, brief: string, model: object) =>
-		`${TOOLS}start({ title: '${title}', brief: '${brief}', words: 'Notes on green and black tea, and check the shop prices', model: ${JSON.stringify(model)} })`;
+		`${TOOLS}start({ title: '${title}', brief: '${brief}', model: ${JSON.stringify(model)} })`;
 	const tea = await coordinatorAnswering(
 		world,
 		[
@@ -157,7 +157,6 @@ async function proposed(world: World): Promise<{ readonly tea: Tea; readonly sty
 	const model = await modelAnswering(world, [
 		script(`return await ${TOOLS}propose(${JSON.stringify(change)});`),
 		"British English for all notes waits for your approval above.",
-		"✓",
 		script(`return await ${TOOLS}propose(${JSON.stringify(sign)});`),
 		"That waits for your approval too.",
 		"✓",
@@ -432,8 +431,8 @@ describe("the view", () => {
 		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-waiting]") === null`), true);
 		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-row-waits]") === null`), true);
 		await b.click("[data-coordinator-approve]");
-		await saidIn(world, tea.session, (text) => text.includes("approved the change"), "the outcome");
-		assert.match((await instructionsAt(world, world.owner, tea.place)).Style!, /British English/);
+		await instructionsAt(world, world.owner, tea.place, ({ Style }) => Style?.includes("British English") === true);
+		await b.wait(shown("[data-coordinator-approved]"));
 		await b.wait(`document.querySelector("[data-coordinator-approve]") === null`);
 		await b.settled("[data-coordinator-change]");
 		await shot(b, "62-proposal-approved");

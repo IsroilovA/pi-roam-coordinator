@@ -33,24 +33,13 @@ import { keepOwnSession, touched } from "./own-session.ts";
 import { settingsAt } from "./place-settings.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { settleProposals } from "./proposals.ts";
-import type { Question, Run, Said } from "./run.ts";
-import {
-	isBusy,
-	isHome,
-	type Known,
-	type Live,
-	type Own,
-	ownOf,
-	placed,
-	rowsOf,
-	sessionsAt,
-	standing,
-} from "./standing.ts";
+import { NO_ANSWER, type Question, type Run, type Said } from "./run.ts";
+import { isBusy, isHome, type Known, type Live, type Own, ownOf, placed, rowsOf, sessionsAt } from "./standing.ts";
 import { CoordinatorStore, type StoredReport, type StoredThread, UNKNOWN } from "./store.ts";
 import { authorNamed, tellCoordinator } from "./tell-coordinator.ts";
 import { hasRoom } from "./threads.ts";
 import type { Turns } from "./turns.ts";
-import { lineOf, missedText, type Quiet, reportText, roomText, saidText, settledLine, wroteLine } from "./words.ts";
+import { lineOf, missedText, ROOM_TEXT, reportText, saidText, settledLine, wroteLine } from "./words.ts";
 
 /** Runs code as the server, each time in a scope of its own: what it reached is let go of when it is done. */
 type Root = Pick<Host<PiRoamPrincipal>, "root">;
@@ -190,7 +179,14 @@ async function newestLine(session: SessionId, root: Ctx<PiRoamPrincipal>): Promi
 
 /** What the coordinator hears of a thread, last seen as `row`, that did something unseen until `to`. */
 function missedReport({ taken, touchedAt, said }: StoredThread, to: EpochMs, run: number): NewReport {
-	return { run, at: to, outcome: "missed", text: missedText({ after: taken, from: touchedAt, to }), said };
+	return {
+		run,
+		at: to,
+		outcome: "missed",
+		text: missedText({ after: taken, from: touchedAt, to }),
+		answer: NO_ANSWER,
+		said,
+	};
 }
 
 type NewReport = Omit<StoredReport, "coordinator" | "session">;
@@ -286,6 +282,7 @@ async function told(run: Run, row: StoredThread | undefined, root: Ctx<PiRoamPri
 			at: run.endedAt,
 			outcome: run.outcome,
 			text: run.text,
+			answer: run.answer,
 			said,
 		});
 		said = "";
@@ -360,7 +357,7 @@ async function deliverable(known: Known, session: SessionId, root: Ctx<PiRoamPri
 
 /** Puts a thread's report before the coordinator, once per run; `false` while it can't go (see `deliverable`). */
 async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipal>): Promise<boolean> {
-	const { session, run, outcome, text, said } = report;
+	const { session, run, outcome, text, answer, said } = report;
 	// Before anything is started for it.
 	const before = await deliverable(known, session, root);
 	if (before === undefined) return false;
@@ -372,7 +369,7 @@ async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipa
 	if (now?.chat !== before.chat) return false;
 	await control.send(
 		{
-			text: reportText({ thread: session, name: now.name, outcome, text, said, made }),
+			text: reportText({ thread: session, name: now.name, outcome, text, answer, said, made }),
 			entry: { kind: ReportEntry.kind, data: { thread: session, outcome, text, made } },
 			author: authorNamed(now.name),
 			requestId: `coordinator:report:${session}:${run}`,
@@ -383,17 +380,6 @@ async function send(known: Known, report: StoredReport, root: Ctx<PiRoamPrincipa
 	return true;
 }
 
-/** The threads whose last run ended since work was refused and that said nothing to the coordinator, and why. */
-async function quietSince(known: Known, own: Own, root: Ctx<PiRoamPrincipal>): Promise<readonly Quiet[]> {
-	const { threads, rows, working } = await standing(known, own, root);
-	return threads.flatMap(({ session, name, summary }): Quiet[] => {
-		const row = rows.get(session);
-		if (row === undefined || working.has(session) || row.touchedAt < own.refusedAt) return [];
-		if (row.asking) return [{ name, why: "asking" }];
-		return summary?.run === "stopped" ? [{ name, why: "stopped" }] : [];
-	});
-}
-
 /**
  * Tells the coordinator once that there is room, when it was refused some and started nothing since. Not right behind a
  * report, which makes it look at what is left: should it not, the next sweep tells it.
@@ -402,6 +388,6 @@ async function tellRoom(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void>
 	const own = await ownOf(known, root);
 	if (own.refusedAt === NO_TIME || !(await isHome(own, root))) return;
 	if (!(await hasRoom(known, own, (await settingsAt(own.place, root)).limit, root))) return;
-	await tellCoordinator(own, roomText(await quietSince(known, own, root)), `room:${own.refusedAt}`, root);
+	await tellCoordinator(own, ROOM_TEXT, `room:${own.refusedAt}`, root);
 	await known.store.toldRoom({ coordinator: known.coordinator, refusedAt: own.refusedAt }, root);
 }

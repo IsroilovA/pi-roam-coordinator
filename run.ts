@@ -3,6 +3,9 @@
 
 import { arr, bool, EpochMs, int, lit, obj, oneOf, opt, type Static, str, union } from "@earendil-works/pi-roam/v1";
 
+/** The entry of an answer there is none of. */
+export const NO_ANSWER = 0;
+
 /** How a thread's run ended. */
 export const RunOutcome = oneOf("answered", "failed", "stopped");
 
@@ -40,6 +43,7 @@ export type Said = Static<typeof Said>;
 
 /**
  * A run of a thread's main conversation, named by its last entry (`run`): how it ended, its final answer or what failed,
+ * the entry that has the answer whole (`answer`, `NO_ANSWER`: none),
  * what people did in it, the questions it asked, whether anyone but people gave it something to do (`work`), whether
  * anything did at all but a question's end (`news`). Times are the worker's clock, as the session's own: `endedAt`, and
  * `before`, when the conversation last did something before this run (`NO_TIME`: never).
@@ -48,6 +52,7 @@ export const Run = obj({
 	run: int(),
 	outcome: RunOutcome,
 	text: str(),
+	answer: int(),
 	said: arr(Said),
 	asks: arr(Question),
 	work: bool(),

@@ -1,6 +1,7 @@
 // Changes of the workspace's instructions the coordinator asks people for, on the server: what one would change, checked
 // before anyone is asked (`proposal`), the ones asked for followed until a person answers (`serveProposals`), and what
-// comes of each (`settleProposals`): an approved one is written, and the coordinator hears how it ended.
+// comes of each (`settleProposals`): an approved one is written, which every session here then reads by itself; the
+// coordinator is told only of one that isn't.
 //
 // An approval may come long after the asking, and Pi's rules at that moment count: the approver must still be allowed
 // what they approved, and instructions that say something else by now stay as they are. Both are asked right before the
@@ -118,7 +119,7 @@ async function follow(
 	}
 }
 
-/** Carries out what people answered of the changes a Coordinator asked for, and tells it, each once. */
+/** Carries out what people answered of the changes a Coordinator asked for, and tells it of those not written, once. */
 export async function settleProposals(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void> {
 	const { store, coordinator, turns } = known;
 	await turns.in(`proposals:${coordinator}`, async () => {
@@ -139,8 +140,8 @@ export async function settleProposals(known: Known, root: Ctx<PiRoamPrincipal>):
 }
 
 /**
- * What came of `request`, which ended with `outcome`, for the coordinator, once an approved change is written; nothing of
- * one taken back or gone with its session, which is nobody's news.
+ * Sees to `request`, which ended with `outcome`, and says what the coordinator is told: nothing of a change that is
+ * written now, or of one taken back or gone with its session.
  */
 async function cameOf(
 	outcome: Outcome,
@@ -168,7 +169,7 @@ async function cameOf(
 			const refused = await written(change, { place, request, person: approval.person }, root);
 			const { name } = change;
 			return refused === undefined
-				? proposalText({ kind: "written", by: approval.name, name })
+				? undefined
 				: proposalText({ kind: "refused", by: approval.name, name, why: refused });
 		}
 	}

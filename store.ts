@@ -32,7 +32,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { CoordinatorId, Outcome } from "./contract.ts";
 import { coordinatorPlugin } from "./plugin.ts";
-import { Question } from "./run.ts";
+import { NO_ANSWER, Question } from "./run.ts";
 
 /** A Coordinator as stored: `session` is `""` until it is made (columns are never optional). */
 export const StoredCoordinator = obj({
@@ -83,7 +83,8 @@ export type StoredThread = Static<typeof StoredThread>;
 
 /**
  * A report not delivered yet: the run it is of by its last entry (of something missed: a number of its own), how that
- * ended, its answer and what people said until then; `at` when that happened.
+ * ended, its answer with the entry that has it whole (`answer`, `NO_ANSWER`: none) and what people said until then; `at`
+ * when that happened.
  */
 const StoredReport = obj({
 	coordinator: CoordinatorId,
@@ -92,6 +93,7 @@ const StoredReport = obj({
 	at: EpochMs,
 	outcome: Outcome,
 	text: str(),
+	answer: int(),
 	said: str(),
 });
 
@@ -157,7 +159,7 @@ export const CoordinatorStore = coordinatorPlugin.local("store", {
 			obj({
 				...OfThread,
 				...THREAD_CHANGES,
-				reports: arr(obj({ run: int(), at: EpochMs, outcome: Outcome, text: str(), said: str() })),
+				reports: arr(obj({ run: int(), at: EpochMs, outcome: Outcome, text: str(), answer: int(), said: str() })),
 			}),
 			nul(),
 		),
@@ -245,9 +247,12 @@ const ReportsV1 = coordinatorPlugin.table("reports", {
 });
 
 /** Version 2: when what it tells happened, the order they go in. */
-const Reports = evolveTable(ReportsV1, (table) =>
+export const ReportsV2 = evolveTable(ReportsV1, (table) =>
 	table.add("at", int<EpochMs>({ default: NO_TIME })).index("by_at", ["coordinator", "at", "session", "run"]),
 );
+
+/** Version 3: the entry that has the answer whole. */
+const Reports = evolveTable(ReportsV2, (table) => table.add("answer", int({ default: NO_ANSWER })));
 
 /** One row per change of the instructions asked for whose end the coordinator doesn't know yet. */
 const Proposals = coordinatorPlugin.table("proposals", {
@@ -450,4 +455,4 @@ const NOTED_COLUMNS = [
 	"here",
 ] as const;
 
-const REPORT_COLUMNS = ["coordinator", "session", "run", "at", "outcome", "text", "said"] as const;
+const REPORT_COLUMNS = ["coordinator", "session", "run", "at", "outcome", "text", "answer", "said"] as const;

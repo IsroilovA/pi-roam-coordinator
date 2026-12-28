@@ -5,6 +5,7 @@ import {
 	agentTool,
 	bool,
 	type Ctx,
+	described,
 	obj,
 	opt,
 	type PiRoamPrincipal,
@@ -17,7 +18,6 @@ import { chord } from "@earendil-works/pi-roam/v1/worker";
 import {
 	answered,
 	defineTool,
-	MAKER_NOTE,
 	makeWorkspaceAsAgents,
 	type SessionObjects,
 	WORKSPACE_FROM,
@@ -29,18 +29,14 @@ export function makeTool(here: () => SessionObjects["here"] | undefined) {
 	return defineTool({
 		name: agentTool(CoordinatedWorkspace.name, "make"),
 		description:
-			`Makes a coordinator right below a place (${WORKSPACE_FROM}): people write to it in one conversation and it ` +
-			"starts a thread for each piece of work. `instructions` what the work is for and how it is done, in the person's " +
-			"words, which it and every thread read (as any instructions, only where you are Admin: else leave it out and " +
-			"tell the person to add them in its Context); `location` where " +
-			'its sessions work: `{ kind: "folder", location: { machine, folder } }`, or `{ kind: "scratch", machine }`, a ' +
-			"new folder for each (the nearest session defaults' when left out); `private: true` hides it from people " +
-			`above. Answers \`{ workspace }\`. ${MAKER_NOTE}`,
+			`Makes a coordinator in a place (${WORKSPACE_FROM}): people write to it in one conversation, and it hands work to ` +
+			"threads. `instructions`: what the work is for and how to do it; needs Admin there. `location`: where its " +
+			"sessions work (default: the place's own). `private`: hides it from people above.",
 		parameters: obj({
 			workspace: WorkspaceId,
 			name: str({ min: 1, max: 200 }),
 			instructions: opt(InstructionsText),
-			location: opt(LocationChoiceInput),
+			location: opt(described(LocationChoiceInput, "`scratch`: a new folder for each session")),
 			private: opt(bool()),
 		}),
 		structuredOutputSchema: obj({ workspace: WorkspaceId }),

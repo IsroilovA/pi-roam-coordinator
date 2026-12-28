@@ -65,12 +65,12 @@ afterEach(async () => {
 function starting(title: string, model: ModelChoice, more = ""): string {
 	return script(
 		`return await ${TOOLS}start({ title: ${JSON.stringify(title)}, brief: 'Write the note.', ` +
-			`words: 'Do not restrict it to green tea!', model: ${JSON.stringify(model)} });${more}`,
+			`model: ${JSON.stringify(model)} });${more}`,
 	);
 }
 
 describe("a coordinated workspace", () => {
-	it("starts a shared thread with the brief and the person's words, and hears its report", async () => {
+	it("starts a shared thread with the brief alone, and hears its report", async () => {
 		const threads = await modelAnswering(world, ["## The note is written\n\nIt is in **tea.md**."]);
 		const tea = await coordinatorAnswering(world, [starting("Green tea", threads), "Started.", "It is done."]);
 		await say(world, tea.session, "Write a note about tea. Do not restrict it to green tea!");
@@ -80,10 +80,7 @@ describe("a coordinated workspace", () => {
 		const sessions = await sessionsIn(world, ann, tea.place, (names) => names.length === 2, "both sessions");
 		const thread = sessions.get("Green tea")!;
 		const brief = await saidIn(world, thread, () => true, "the thread");
-		assert.match(
-			brief,
-			/A person wrote:\n\n> Do not restrict it to green tea!\n\n[^\n]*nothing more:\n\nWrite the note\./,
-		);
+		assert.match(brief, /^user: <sender [^\n]*>Write the note\.$/m);
 		assert.deepEqual(await notesOf(world, ann, tea, ([note]) => (note?.line ?? "") !== "", "the line"), [
 			{ session: thread, line: "The note is written", resolved: false, asking: false },
 		]);
@@ -223,7 +220,7 @@ describe("a coordinated workspace", () => {
 		await settingsIn(world, tea.place, { limit: 1 });
 		await say(world, tea.session, "Do both");
 		const first = await saidIn(world, tea.session, (text) => text.includes("One runs."), "the first start");
-		assert.match(first, /started \| [^|]*as many threads work here as the workspace allows at once, 1 /);
+		assert.match(first, /started \| [^|]*no room: as many threads work here as may at once, 1 /);
 		await saidIn(world, tea.session, (text) => text.includes("Two runs."), "the second start");
 		const sessions = await sessionsIn(world, world.owner, tea.place, (names) => names.length === 3, "both threads");
 		assert.deepEqual([...sessions.keys()].sort(), ["Coordinator", "One", "Two"]);

@@ -60,7 +60,7 @@ import { proposal, serveProposals } from "./proposals.ts";
 import { ended, serveReports } from "./reports.ts";
 import type { Known } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
-import { answers, asCoordinator, look, note, read, resolve, start, stop, tell } from "./threads.ts";
+import { asCoordinator, look, note, read, resolve, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
 
 /** Which of the agents' tools are switched off, per thing. */
@@ -203,11 +203,7 @@ export default defineFacet((host, self) => {
 				tell: (args, ctx) => tell(acting, args, ctx),
 				stop: ({ thread }, ctx) => stop(acting, thread, ctx),
 				look: (_args, ctx) => look(acting, ctx),
-				answers: (args, ctx) => answers(acting, args, ctx),
-				messages: ({ thread, ...from }, ctx) =>
-					read(acting, thread, (messages, root) => messages.since(from, root), ctx),
-				message: ({ thread, ...from }, ctx) =>
-					read(acting, thread, (messages, root) => messages.text(from, root), ctx),
+				readThread: (args, ctx) => read(acting, args, ctx),
 				proposal: (args, ctx) => asCoordinator(acting, ({ place }, root) => proposal(args, place, root), ctx),
 				proposed: ({ request }, ctx) =>
 					asCoordinator(acting, (_own, root) => store.proposed({ coordinator, request }, root), ctx),

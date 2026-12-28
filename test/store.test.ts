@@ -28,11 +28,13 @@ import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/se
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind } from "../contract.ts";
 import { coordinatorPlugin } from "../plugin.ts";
+import { NO_ANSWER } from "../run.ts";
 import {
 	CoordinatorStore,
 	CoordinatorsV1,
 	CoordinatorsV2,
 	CoordinatorsV3,
+	ReportsV2,
 	serveStore,
 	ThreadsV1,
 	UNKNOWN,
@@ -52,6 +54,17 @@ const THREAD = {
 	asking: false,
 	said: "- Ann wrote: In blue",
 };
+
+/** A report not delivered yet, of before its answer's entry was kept. */
+const REPORT = {
+	coordinator: COORDINATOR,
+	session: ids.session("t1"),
+	run: 4,
+	at: epochOf(5),
+	outcome: "answered",
+	text: "Done.",
+	said: "",
+} as const;
 
 /** The store of before under its own name, so its tables are the ones the code of now opens. */
 const OldStore = coordinatorPlugin.local("store", {
@@ -102,9 +115,11 @@ const facet020 = defineFacet((host) => {
 const facetUnreleased = defineFacet((host) => {
 	host.serve(OldStore, (_params, self) => {
 		const coordinators = self.table(CoordinatorsV3);
+		const reports = self.table(ReportsV2);
 		return {
 			fill: (_args, ctx) =>
 				self.tx(async (tx) => {
+					tx.put(reports, REPORT);
 					tx.put(coordinators, { ...ROW, goal: "Good tea", session: "s1", refusedAt: epochOf(7) });
 					return null;
 				}, ctx),
@@ -169,10 +184,12 @@ it("reads the Coordinators of version 0.2.0", async () => {
 	});
 });
 
-it("reads the Coordinators of the version with a goal and no limit", async () => {
+it("reads the Coordinators of the version with a goal and no limit, and its reports", async () => {
 	await reopened(facetUnreleased, async (store) => {
 		const coordinators = await store.coordinators.all.page({}, 10, context);
 		assert.deepEqual(coordinators.items, [{ ...ROW, session: "s1", refusedAt: 7 }]);
+		const reports = await store.reports.ofCoordinator.page({ coordinator: COORDINATOR }, 10, context);
+		assert.deepEqual(reports.items, [{ ...REPORT, answer: NO_ANSWER }]);
 		assert.deepEqual((await store.proposals.all.page({}, 10, context)).items, []);
 	});
 });

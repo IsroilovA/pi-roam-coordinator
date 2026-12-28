@@ -23,7 +23,7 @@ import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { makeWorkspace, Things } from "@earendil-works/pi-roam/v1/server";
 import type { MachineKeep } from "@earendil-works/pi-roam/v1/server/environments";
 import { SessionControl, type SessionSummary, SessionWorkspace } from "@earendil-works/pi-roam/v1/sessions";
-import type { CoordinatorId, Started, ThreadLook, WorktreeAsk } from "./contract.ts";
+import type { CoordinatorId, ReadFrom, Started, ThreadLook, ThreadWords, WorktreeAsk } from "./contract.ts";
 import { MAKER } from "./maker.ts";
 import { ThreadMessages } from "./own.ts";
 import { settingsAt } from "./place-settings.ts";
@@ -81,7 +81,6 @@ function inTurn<T>(
 type StartArgs = {
 	readonly title: string;
 	readonly brief: string;
-	readonly words?: string;
 	readonly model?: ModelChoice;
 	readonly worktree?: WorktreeAsk;
 };
@@ -124,7 +123,7 @@ async function begin(
 	try {
 		const control = await root.get(SessionControl, { session: thread });
 		await stillHere(acting, thread, root);
-		const text = briefText(args.brief, args.words, made?.worktree);
+		const text = briefText(args.brief, made?.worktree);
 		await send(own, control, text, `coordinator:start:${thread}`, false, root);
 	} catch (error) {
 		await store.setThread({ coordinator, session: thread, givenAt: NO_TIME }, root);
@@ -201,37 +200,17 @@ export function stop(acting: Acting, thread: SessionId, ctx: Ctx<PiRoamPrincipal
 	);
 }
 
-/** A thread's newest answers. */
-export function answers(
+/** What was said in a thread, as `ReadFrom` names it. */
+export function read(
 	acting: Acting,
-	{ thread, entries }: { readonly thread: SessionId; readonly entries?: number },
+	{ thread, ...asked }: ReadFrom & { readonly thread: SessionId },
 	ctx: Ctx<PiRoamPrincipal>,
-) {
+): Promise<ThreadWords> {
 	return asCoordinator(
 		acting,
 		async (own, root) => {
 			await threadAt(own, thread, root);
-			const control = await root.get(SessionControl, { session: thread });
-			const answer = await control.answer(entries === undefined ? {} : { entries }, root);
-			await stillHere(acting, thread, root);
-			return answer;
-		},
-		ctx,
-	);
-}
-
-/** What was said in a thread, or one message of it whole. */
-export function read<T>(
-	acting: Acting,
-	thread: SessionId,
-	act: (messages: Reference<typeof ThreadMessages>, root: Ctx<PiRoamPrincipal>) => Promise<T>,
-	ctx: Ctx<PiRoamPrincipal>,
-): Promise<T> {
-	return asCoordinator(
-		acting,
-		async (own, root) => {
-			await threadAt(own, thread, root);
-			const words = await act(await root.get(ThreadMessages, { session: thread }), root);
+			const words = await (await root.get(ThreadMessages, { session: thread })).read(asked, root);
 			await stillHere(acting, thread, root);
 			return words;
 		},
@@ -326,9 +305,8 @@ async function needRoom(acting: Acting, own: Own, thread: SessionId | undefined,
 	await store.set({ coordinator, refusedAt: epochNow() }, root);
 	throw invalid(
 		"args",
-		`coordinator: as many threads work here as the workspace allows at once, ${limit} (a person changes it with ` +
-			"Coordinator in this place's settings). Keep this in mind and end your turn: a report or a note tells you " +
-			"when there is room, then try the same again.",
+		`coordinator: no room: as many threads work here as may at once, ${limit} (a person can change it with Coordinator ` +
+			"in this place's settings). You're told when there is room; remember what you wanted to start or tell.",
 	);
 }
 

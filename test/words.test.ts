@@ -1,12 +1,23 @@
-// The words the server puts together: a thread's line from its answer, a brief with the person's own words, a report.
+// The words the server puts together: a thread's line from its answer, a brief, a report.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { ThingId } from "@earendil-works/pi-roam/v1";
+import { epochOf, type ThingId } from "@earendil-works/pi-roam/v1";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { LINE_MAX } from "../contract.ts";
-import { briefText, cut, keepEnds, lineOf, reportText, saidText, settledLine, wroteLine } from "../words.ts";
+import { NO_ANSWER } from "../run.ts";
+import {
+	briefText,
+	cut,
+	keepEnds,
+	lineOf,
+	missedText,
+	reportText,
+	saidText,
+	settledLine,
+	wroteLine,
+} from "../words.ts";
 
 describe("a thread's line", () => {
 	it("is the first line with words, without Markdown's marks", () => {
@@ -27,21 +38,18 @@ describe("a thread's line", () => {
 	});
 });
 
-it("quotes the person's words before the task, which has the last word", () => {
-	assert.match(
-		briefText("Write it.", "Do not restrict it\nto green"),
-		/^A person wrote:\n\n> Do not restrict it\n> to green\n\n[^\n]*nothing more:\n\nWrite it\.$/,
-	);
-	assert.equal(briefText("Write it.", "  "), "Write it.");
+it("gives a new thread its brief alone, after where it works when that is a worktree", () => {
+	assert.equal(briefText("Write it."), "Write it.");
 	const worktree = { folder: ids.folder("/w/tea"), branch: "coordinator/tea", base: "HEAD" };
-	assert.match(
-		briefText("Write it.", undefined, worktree),
-		/^You work in a git worktree [^\n]*: \/w\/tea, on the new branch coordinator\/tea, [^\n]*\n\nWrite it\.$/,
+	assert.equal(
+		briefText("Write it.", worktree),
+		"You work in your own git worktree: /w/tea, branch coordinator/tea, from HEAD. Name the branch in your report " +
+			"and anything left uncommitted.\n\nWrite it.",
 	);
 });
 
 describe("a report", () => {
-	const TEA = { thread: "s1", name: "Tea" };
+	const TEA = { thread: "s1", name: "Tea", answer: 9 };
 
 	it("names the thread and how its run ended", () => {
 		assert.equal(
@@ -54,11 +62,34 @@ describe("a report", () => {
 		);
 	});
 
+	it("has an answer up to 4,000 characters whole, and of a longer one its ends and where the rest is", () => {
+		const report = (text: string, answer = 9) =>
+			reportText({ ...TEA, answer, outcome: "answered", text, said: "", made: [] });
+		assert.ok(report("a".repeat(4_000)).endsWith(`\n\n${"a".repeat(4_000)}`));
+		const long = `${"a".repeat(3_000)}${"b".repeat(3_000)}`;
+		assert.match(report(long), /\n\na{2000}\n\[… 2000 characters left out; read with `entry: 9` …\]\nb{2000}$/);
+		assert.match(report(long, NO_ANSWER), /\[… 2000 characters left out …\]/);
+	});
+
+	it("says when something happened unseen, and from where to read it", () => {
+		const text = (after: number, from: number) => missedText({ after, from: epochOf(from), to: epochOf(86_400_000) });
+		assert.equal(
+			reportText({ ...TEA, outcome: "missed", text: text(7, 60_000), said: "", made: [] }),
+			'Thread "Tea" (s1):\n\nSomething happened in this thread between 1970-01-01 00:01 UTC and 1970-01-02 00:00 UTC ' +
+				"that wasn't reported to you. Read it with `after: 7` before acting on it.",
+		);
+		assert.equal(
+			text(-1, 1),
+			"Something happened in this thread until 1970-01-02 00:00 UTC that wasn't reported to you. Read it before " +
+				"acting on it.",
+		);
+	});
+
 	it("names what people can open from it", () => {
 		const made = [{ thing: "d1" as ThingId, kind: DocumentKind.name, name: "Green tea" }];
 		assert.match(
 			reportText({ ...TEA, outcome: "answered", text: "Done.", said: "", made }),
-			/Done\.\n\n[^\n]*Green tea\.$/,
+			/Done\.\n\nMade: Green tea$/,
 		);
 	});
 
@@ -70,7 +101,7 @@ describe("a report", () => {
 		]);
 		assert.match(
 			reportText({ ...TEA, outcome: "answered", text: "Done.", said, made: [] }),
-			/recorded it[^\n]*\n- \[3\] Ann wrote: In blue\n- \[5\] Badlogic answered the thread's question "Which language\?": Italian$/,
+			/Done\.\n\nPeople said in this thread:\n- \[3\] Ann wrote: In blue\n- \[5\] Badlogic answered the thread's question "Which language\?": Italian$/,
 		);
 	});
 });
@@ -80,7 +111,7 @@ describe("what people said", () => {
 		const settled = { entry: 5, names: [], status: "resolved", answer: "Yes" } as const;
 		assert.match(
 			settledLine({ ...settled, question: undefined }),
-			/^- \[5\] A person answered .*before you act on this: read the thread\): Yes$/,
+			/^- \[5\] A person answered .*before acting on this: read the thread\): Yes$/,
 		);
 		assert.match(
 			settledLine({ ...settled, question: { text: "May I del", cut: true } }),
@@ -104,7 +135,7 @@ describe("what people said", () => {
 		const { text, left } = keepEnds(`${"a".repeat(60)}${"b".repeat(60)}`, 40);
 		assert.equal(left, 80);
 		assert.match(text, /^a{20}\n\[… 80 characters left out …\]\nb{20}$/);
-		assert.match(wroteLine({ name: "Ann", text, entry: 7, left }), /read it whole: \S+__message with `entry: 7`/);
+		assert.match(wroteLine({ name: "Ann", text, entry: 7, left }), /Read it in full before acting on it: `entry: 7`/);
 	});
 
 	it("names where to read the oldest of it when it is too much to repeat", () => {
@@ -114,7 +145,7 @@ describe("what people said", () => {
 		assert.ok(said.length < 101_000);
 		assert.match(
 			said,
-			/^- \(Left out here, the oldest: \S+__read with `after: 6` before you act on this\.\)\n- \[\d+\] Ann/,
+			/^- \(Left out here, the oldest: read with `after: 6` before acting on this\.\)\n- \[\d+\] Ann/,
 		);
 		assert.match(said, /\n- \[79\] Ann wrote/);
 	});

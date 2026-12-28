@@ -4,7 +4,7 @@
 import { type Context, type EpochMs, epochNow, NO_TIME } from "@earendil-works/pi-roam/v1";
 import type { EntryId, EntryRecord, GenerationHooks } from "@earendil-works/pi-roam/v1/worker";
 import { readRun, type Source, saidAt } from "./history.ts";
-import type { Run } from "./run.ts";
+import { NO_ANSWER, type Run } from "./run.ts";
 
 type OnRunEnd = GenerationHooks["onRunEnd"];
 type End = Parameters<OnRunEnd>[0];
@@ -26,16 +26,16 @@ export async function runEnded(end: End, api: Api, whole: Source["whole"], conte
 		const query = { maxEntryId: newest as EntryId, order: "descending" } as const;
 		return (await api.entries(query, limit, undefined, context)).items;
 	};
-	const { text, ...read } = await readRun(await entriesOf(first, last, api, context), { back, whole });
+	const { text, answer, ...read } = await readRun(await entriesOf(first, last, api, context), { back, whole });
 	const before = await lastSaidBefore(first, back);
-	return { ...read, ...outcomeOf(end, text), run: last, endedAt, before };
+	return { ...read, ...outcomeOf(end, text, answer), run: last, endedAt, before };
 }
 
-/** How it ended, with its answer or what failed. */
-function outcomeOf(end: End, text: string): Pick<Run, "outcome" | "text"> {
-	if (end.kind === "answered") return { outcome: "answered", text };
-	if (STOPPED.has(end.reason)) return { outcome: "stopped", text: "" };
-	return { outcome: "failed", text: end.detail ? `${end.reason}: ${end.detail}` : end.reason };
+/** How it ended, with its answer, at entry `answer`, or what failed. */
+function outcomeOf(end: End, text: string, answer: number): Pick<Run, "outcome" | "text" | "answer"> {
+	if (end.kind === "answered") return { outcome: "answered", text, answer };
+	if (STOPPED.has(end.reason)) return { outcome: "stopped", text: "", answer: NO_ANSWER };
+	return { outcome: "failed", answer: NO_ANSWER, text: end.detail ? `${end.reason}: ${end.detail}` : end.reason };
 }
 
 async function entriesOf(first: EntryId, last: EntryId, api: Api, context: Context): Promise<EntryRecord[]> {

@@ -6,7 +6,7 @@
 
 import { Button, Notice, Stack } from "@earendil-works/elanor-react";
 import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
-import { ErrorLine, type RequestFormProps, useMessages, useThing } from "@earendil-works/pi-roam/v1/web";
+import { CheckIcon, ErrorLine, type RequestFormProps, useMessages, useThing } from "@earendil-works/pi-roam/v1/web";
 import { useMemo } from "react";
 import { type ChangedLine, changedLines } from "./changed-lines.ts";
 import styles from "./coordinator.module.css";
@@ -24,11 +24,19 @@ export function ProposalDescription({ input }: Pick<Props, "input">) {
 
 /** The change and its answer (see the file's head). */
 export function ProposalForm(form: Props) {
-	const { input, compact, canAnswer, refreshing } = form;
+	const { t } = useMessages(messages);
+	const { input, compact, canAnswer, refreshing, status } = form;
 	return (
 		<Stack align="stretch" gap={compact ? "small" : "medium"}>
 			<Change change={input} compact={compact} />
 			{canAnswer || refreshing ? <Answer {...form} /> : null}
+			{/* Pi's card says only that it was answered. */}
+			{status === "resolved" ? (
+				<p className={styles.approved} data-coordinator-approved="">
+					<CheckIcon />
+					{t("proposalApproved")}
+				</p>
+			) : null}
 		</Stack>
 	);
 }

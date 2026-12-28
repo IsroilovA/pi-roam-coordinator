@@ -4,8 +4,7 @@
 import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 import { LINE_MAX, type Made, type Outcome, type Worktree } from "./contract.ts";
 import type { Refused } from "./proposals.ts";
-import type { Question, Said } from "./run.ts";
-import { toolName } from "./tool-names.ts";
+import { NO_ANSWER, type Question, type Said } from "./run.ts";
 
 /**
  * The line a thread shows of `text`: its first line with words, without Markdown's marks, cut at `LINE_MAX`. One that
@@ -35,35 +34,26 @@ function wordsOf(raw: string): string {
 	);
 }
 
-/**
- * What a new thread reads first: the worktree made for it, the person's own words, where the coordinator passed them on,
- * and then its task, which has the last word: a message may have held other threads' work too.
- */
-export function briefText(brief: string, words: string | undefined, worktree?: Worktree): string {
-	return (worktree === undefined ? "" : `${worktreeText(worktree)}\n\n`) + taskText(brief, words);
-}
-
-/** What a thread is told of the worktree it works in. */
-function worktreeText({ folder, branch, base }: Worktree): string {
+/** What a new thread reads first: the worktree made for it, if there is one, and its task. */
+export function briefText(brief: string, worktree?: Worktree): string {
+	if (worktree === undefined) return brief;
+	const { folder, branch, base } = worktree;
 	return (
-		`You work in a git worktree made for you: ${folder}, on the new branch ${branch}, started from ${base}. ` +
-		"Name the branch in your report, and say what isn't committed."
+		`You work in your own git worktree: ${folder}, branch ${branch}, from ${base}. Name the branch in your report and ` +
+		`anything left uncommitted.\n\n${brief}`
 	);
 }
 
-/** The task, after the person's own words where there are any. */
-function taskText(brief: string, words: string | undefined): string {
-	if (words === undefined || words.trim() === "") return brief;
-	const quoted = words.trim().split("\n").join("\n> ");
-	return `A person wrote:\n\n> ${quoted}\n\nOther threads do whatever else is in that. Your task is this and nothing more:\n\n${brief}`;
-}
-
+/** What follows a thread's name at the head of its report. */
 const HOW: Readonly<Record<Outcome, string>> = {
-	answered: "finished a run",
-	failed: "failed",
-	stopped: "was stopped",
-	missed: "did something unseen",
+	answered: " finished a run.",
+	failed: " failed.",
+	stopped: " was stopped.",
+	missed: ":",
 };
+
+/** The longest answer the coordinator reads whole; of a longer one its start and end, the rest a read away. */
+const REPORT_MAX = 4_000;
 
 /** What the coordinator reads when a thread ended a run: how, its answer, and what people said in it meanwhile. */
 export function reportText(report: {
@@ -71,19 +61,21 @@ export function reportText(report: {
 	readonly name: string;
 	readonly outcome: Outcome;
 	readonly text: string;
+	/** The entry that has the answer whole (`NO_ANSWER`: none). */
+	readonly answer: number;
 	readonly said: string;
 	readonly made: readonly Made[];
 }): string {
-	const { thread, name, outcome, text, said, made } = report;
-	const how = HOW[outcome];
-	const answer = text.trim() === "" ? "" : `\n\n${text.trim()}`;
-	const people =
-		said === ""
-			? ""
-			: `\n\nWhat people said in this thread, as the app recorded it (it counts as if they had said it to you):\n${said}`;
-	const things =
-		made.length === 0 ? "" : `\n\nIts report shows people links to: ${made.map((thing) => thing.name).join(", ")}.`;
-	return `Thread "${name}" (${thread}) ${how}.${answer}${things}${people}`;
+	const { thread, name, outcome, text, answer, said, made } = report;
+	const rest = answer === NO_ANSWER ? "" : `; read with \`entry: ${answer}\``;
+	return [
+		`Thread "${name}" (${thread})${HOW[outcome]}`,
+		keepEnds(text.trim(), REPORT_MAX, rest).text,
+		made.length === 0 ? "" : `Made: ${made.map((thing) => thing.name).join(", ")}`,
+		said === "" ? "" : `People said in this thread:\n${said}`,
+	]
+		.filter((part) => part !== "")
+		.join("\n\n");
 }
 
 /** The most kept of what people said in a thread between two reports. */
@@ -99,13 +91,12 @@ export function saidText(before: string, lines: readonly string[]): string {
 	const oldest = Number(/^- \[(\d+)\]/m.exec(all)?.[1] ?? 1);
 	const from = Number(/^- \(Left out[^\n]*`after: (\d+)`/.exec(all)?.[1] ?? oldest - 1);
 	const kept = all.slice(all.indexOf("\n- [", all.length - SAID_TOTAL) + 1);
-	return `- (Left out here, the oldest: ${toolName("read")} with \`after: ${from}\` before you act on this.)\n${kept}`;
+	return `- (Left out here, the oldest: read with \`after: ${from}\` before acting on this.)\n${kept}`;
 }
 
 /** A message a person wrote in a thread, as a line; one too long to repeat says how to read the rest. */
 export function wroteLine({ name, text, entry, left }: Omit<Extract<Said, { kind: "wrote" }>, "kind">): string {
-	const rest =
-		left === 0 ? "" : `\n  (Before you act on it, read it whole: ${toolName("message")} with \`entry: ${entry}\`.)`;
+	const rest = left === 0 ? "" : `\n  (Read it in full before acting on it: \`entry: ${entry}\`.)`;
 	return `- [${entry}] ${name} wrote: ${text}${rest}`;
 }
 
@@ -121,10 +112,7 @@ export function missedText({
 }) {
 	const since = from <= BEFORE_ALL ? `until ${timeText(to)}` : `between ${timeText(from)} and ${timeText(to)}`;
 	const where = after < 0 ? "" : ` with \`after: ${after}\``;
-	return (
-		`What happened in this thread ${since} didn't reach you: the app was off, or the thread was somewhere else. ` +
-		`Before you act on it, or say how it stands, read it: ${toolName("read")}${where}.`
-	);
+	return `Something happened in this thread ${since} that wasn't reported to you. Read it${where} before acting on it.`;
 }
 
 /** Up to when a thread was seen that just began. */
@@ -140,10 +128,9 @@ type Quotable = Pick<Question, "text" | "cut"> & { readonly entry?: number };
 /** A question in quotes; one not known whole says where to read it. */
 export function quoted(question: Quotable | undefined): string {
 	if (question !== undefined && !question.cut) return `"${question.text}"`;
-	const where =
-		question?.entry === undefined ? "read the thread" : `${toolName("message")} with \`entry: ${question.entry}\``;
+	const where = question?.entry === undefined ? "read the thread" : `read with \`entry: ${question.entry}\``;
 	const start = question === undefined || question.text === "" ? "" : `"${question.text}…" `;
-	return `${start}(not known whole here; before you act on this: ${where})`;
+	return `${start}(not known whole here; before acting on this: ${where})`;
 }
 
 /** How a question of the thread's was settled, as a line: who, the question itself, and the answer. */
@@ -162,12 +149,15 @@ export function settledLine(settled: {
 	return `- [${entry}] ${who} answered the thread's question${asked}: ${answer ?? ""}`;
 }
 
-/** `text` whole, or its start and its end around how much is left out, with `left` that many characters. */
-export function keepEnds(text: string, max: number): { readonly text: string; readonly left: number } {
+/**
+ * `text` whole, or its start and its end around how much is left out (`rest`: where that is), with `left` that many
+ * characters.
+ */
+export function keepEnds(text: string, max: number, rest = ""): { readonly text: string; readonly left: number } {
 	if (text.length <= max) return { text, left: 0 };
 	const half = Math.floor(max / 2);
 	const left = text.length - 2 * half;
-	return { text: `${text.slice(0, half)}\n[… ${left} characters left out …]\n${text.slice(-half)}`, left };
+	return { text: `${text.slice(0, half)}\n[… ${left} characters left out${rest} …]\n${text.slice(-half)}`, left };
 }
 
 /** `text` in at most `max` UTF-16 units, an ellipsis at its end where it was cut, no half character before it. */
@@ -179,24 +169,11 @@ export function cut(text: string, max: number): string {
 		.trimEnd()}…`;
 }
 
-/** A thread that stopped working without a report, and why. */
-export type Quiet = { readonly name: string; readonly why: "stopped" | "asking" };
+/** What the coordinator reads when there is room for work it was refused, and no report came to say so. */
+export const ROOM_TEXT = "There is room for another thread. Start or tell what was refused.";
 
-/**
- * What the coordinator reads when there is room for work it was refused, and no report came to say so; `quiet`: the
- * threads that stopped working since without a report, and why.
- */
-export function roomText(quiet: readonly Quiet[]): string {
-	const why = quiet.map(
-		({ name, why: how }) => `"${name}" ${how === "stopped" ? "was stopped" : "waits for a person's answer"}`,
-	);
-	const first = why.length === 0 ? "" : `${why.join(", ")}. `;
-	return `${first}There is room for another thread now: start or tell what you were refused before, right away.`;
-}
-
-/** How a change of the instructions the coordinator asked for ended; `name` the instructions', `by` who answered. */
+/** How a change of the instructions ended that isn't written; `name` the instructions', `by` who answered. */
 export type ProposalEnd =
-	| { readonly kind: "written"; readonly by: string | undefined; readonly name: string }
 	| { readonly kind: "declined"; readonly by: string | undefined; readonly why: string | undefined }
 	| { readonly kind: "expired" }
 	| { readonly kind: "refused"; readonly why: Refused; readonly by?: string | undefined; readonly name?: string };
@@ -207,17 +184,12 @@ const NOT_WRITTEN: Readonly<Record<Refused, string>> = {
 	gone: "they aren't here any more",
 };
 
-/**
- * What the coordinator reads when a change of the instructions it proposed was answered. People read it in the chat too:
- * it says whether an approved change was written, which the card doesn't.
- */
+/** What the coordinator reads when a change of the instructions it proposed isn't written. */
 export function proposalText(end: ProposalEnd): string {
 	if (end.kind === "expired")
 		return "Nobody answered the proposed change of the instructions in time: nothing changed.";
 	const who = end.by ?? "A person";
 	switch (end.kind) {
-		case "written":
-			return `${who} approved the change of the instructions "${end.name}": it is written, and every thread here reads it.`;
 		case "declined": {
 			const why = end.why === undefined || end.why.trim() === "" ? "" : ` They say: ${end.why.trim()}`;
 			return `${who} declined the proposed change of the instructions: nothing changed.${why}`;

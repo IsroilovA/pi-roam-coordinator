@@ -12,6 +12,7 @@ import {
 	Request,
 	type RequestView,
 	type SessionId,
+	sleep,
 	ThingsList,
 	until,
 	Workspace,
@@ -23,6 +24,7 @@ import { ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import { type PagePerson, person, TEST_MODEL_PROVIDER, testServer, within } from "@earendil-works/pi-roam/v1/testing";
 import { changedLines } from "../changed-lines.ts";
 import { CoordinatorKind } from "../contract.ts";
+import { CoordinatorStore } from "../store.ts";
 import {
 	as,
 	coordinatorAnswering,
@@ -79,6 +81,14 @@ function answering(who: PagePerson, asked: RequestView, how: "approve" | "declin
 		const ref = withTicks(await ctx.get(Request, { request: asked.request }), "respond")!;
 		return how === "approve" ? ref.answer({ answer: asked.input }, ctx) : ref.decline({ why: "Not now" }, ctx);
 	});
+}
+
+/** Waits until no change asked for is left to see to. */
+function seenTo(): Promise<unknown> {
+	return world.t.host.root(async (ctx) => {
+		const { proposals } = await ctx.get(CoordinatorStore, {});
+		while ((await proposals.all.page({}, 1, ctx)).items.length > 0) await sleep(50, ctx);
+	}, context);
 }
 
 /** The texts of the instructions living at `place`, by name, once `test` holds of them. */
@@ -161,8 +171,8 @@ describe("a coordinated workspace's instructions", () => {
 });
 
 describe("a proposed change", () => {
-	it("is written once an Editor approves it, and told to the coordinator", async () => {
-		const { tea, request } = await asked([proposing(NEW), "It waits for approval.", "✓"]);
+	it("is written once an Editor approves it, and starts no run of the coordinator's", async () => {
+		const { tea, request } = await asked([proposing(NEW), "It waits for approval.", "Hello."]);
 		assert.equal(request.conversation?.session, tea.session);
 		await saidIn(world, tea.session, (text) => text.includes("It waits for approval."), "the coordinator's answer");
 		assert.deepEqual(await textsAt(tea.place), { Instructions: "Good tea.\nNo sugar." }, "nothing yet");
@@ -170,9 +180,15 @@ describe("a proposed change", () => {
 		// Someone who joined later isn't asked: the owner is.
 		await assert.rejects(answering(ann, request, "approve"));
 		await answering(world.owner, request, "approve");
-		const heard = await saidIn(world, tea.session, (text) => text.endsWith("✓"), "the outcome");
-		assert.match(heard, / approved the change of the instructions "Leaves": it is written/);
-		assert.deepEqual(await textsAt(tea.place), { Instructions: "Good tea.\nNo sugar.", Leaves: NEW.text });
+		assert.deepEqual(await textsAt(tea.place, ({ Leaves }) => Leaves !== undefined), {
+			Instructions: "Good tea.\nNo sugar.",
+			Leaves: NEW.text,
+		});
+		await seenTo();
+		// Nothing was said to it: what it reads next is a person's.
+		await say(world, tea.session, "Hello");
+		const said = await saidIn(world, tea.session, (text) => text.endsWith("Hello."), "its answer");
+		assert.match(said, /It waits for approval\.\nuser: <sender [^\n]*>Hello\nsystem: \nassistant: Hello\.$/);
 	});
 
 	it("replaces the text it names, and nothing when declined", async () => {
@@ -184,7 +200,6 @@ describe("a proposed change", () => {
 			"Declined, then.",
 			replacing("Good tea.\nMilk.", id),
 			"Asked again.",
-			"✓",
 		]);
 		await say(world, tea.session, "Honey from now on");
 		const [first] = await questionsFor(world, world.owner);
@@ -204,11 +219,10 @@ describe("a proposed change", () => {
 		assert.deepEqual(await textsAt(tea.place, ({ Instructions }) => Instructions?.includes("Milk") === true), {
 			Instructions: "Good tea.\nMilk.",
 		});
-		await saidIn(world, tea.session, (text) => text.endsWith("✓"), "the outcome");
 	});
 
 	it("is no Participant's or Viewer's to approve", async () => {
-		const tea = await coordinatorAnswering(world, [proposing(NEW), "Asked.", "✓"]);
+		const tea = await coordinatorAnswering(world, [proposing(NEW), "Asked."]);
 		const all = await Promise.all(
 			(["viewer", "participant", "editor"] as const).map((role) =>
 				person(world.t, { name: role, in: [tea.place], role }, context),
@@ -220,8 +234,7 @@ describe("a proposed change", () => {
 		for (const who of [viewer, participant]) await assert.rejects(answering(who, request!, "approve"));
 		assert.deepEqual(await textsAt(tea.place), {});
 		await answering(editor, request!, "approve");
-		await saidIn(world, tea.session, (text) => text.includes("editor approved the change"), "the outcome");
-		assert.deepEqual(await textsAt(tea.place), { Leaves: NEW.text });
+		assert.deepEqual(await textsAt(tea.place, ({ Leaves }) => Leaves !== undefined), { Leaves: NEW.text });
 	});
 
 	it("is not written for someone who may answer in the chat's session but change nothing in the workspace", async () => {
@@ -290,7 +303,7 @@ it("is followed again once the plugin is back", async () => {
 	const { t, plugin: folder } = await installedServer();
 	const other = await worldOf(t);
 	try {
-		const tea = await coordinatorAnswering(other, [proposing(NEW), "Asked.", "✓"]);
+		const tea = await coordinatorAnswering(other, [proposing(NEW), "Asked."]);
 		await say(other, tea.session, "Always name the leaves");
 		const [request] = await questionsFor(other, other.owner);
 		await saidIn(other, tea.session, (text) => text.includes("Asked."), "the coordinator's answer");

@@ -530,3 +530,17 @@ del.changeLine {
 	background: var(--semantic-color-background-fill-secondary-negative);
 	color: var(--semantic-color-text-on-secondary-fill-negative);
 }
+
+.approved {
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	margin: 0;
+	color: var(--semantic-color-text-positive);
+	font: var(--semantic-typography-ui-primary);
+}
+
+.approved svg {
+	inline-size: var(--semantic-dimension-size-icon-small);
+	block-size: var(--semantic-dimension-size-icon-small);
+}

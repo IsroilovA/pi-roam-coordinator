@@ -1,5 +1,5 @@
 // What the plugin says to the coordinator by itself, as an input in its chat (`tellCoordinator`): that there is room again,
-// what came of a change of the instructions. A thread's report goes with an entry of its own (`reports.ts`).
+// that a proposed change of the instructions isn't written. A thread's report goes with an entry of its own (`reports.ts`).
 
 import type { Ctx, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";

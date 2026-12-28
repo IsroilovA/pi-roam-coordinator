@@ -9,6 +9,7 @@ import {
 	arr,
 	bool,
 	defineSummary,
+	described,
 	EpochMs,
 	editor,
 	FolderPath,
@@ -36,7 +37,7 @@ import { ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { WidgetKind } from "@earendil-works/pi-roam/v1/html-widgets";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { InstructionsId, InstructionsText } from "@earendil-works/pi-roam/v1/prompt";
-import { ControlAnswer, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
+import { LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { InstructionsChange } from "./proposal.ts";
@@ -95,23 +96,37 @@ export type ThreadLook = Static<typeof ThreadLook>;
 /** The threads as the coordinator's agent looks at them: how many may work at once, how many do, and each. */
 export const Threads = obj({ limit: int(), working: int(), threads: arr(ThreadLook) });
 
-/** Where to read what was said in a thread on from: after an entry, or from the start. */
-export const MessagesFrom = { after: opt(int({ min: 0 })) };
+/**
+ * What to read of a thread: its latest messages, those after entry `after`, or message `entry` alone, from character
+ * `from` on.
+ */
+export const ReadFrom = {
+	after: opt(int({ min: 0 })),
+	entry: opt(int({ min: 1 })),
+	from: opt(int({ min: 0 })),
+};
 
-/** What was said in a thread, the oldest first, `cut` where only a message's start fits; `more`: read on after the last. */
+/** What to read of a thread (see `ReadFrom`). */
+export type ReadFrom = { readonly after?: number; readonly entry?: number; readonly from?: number };
+
+/** What was said in a thread, the newest last. */
 export const ThreadWords = obj({
-	messages: arr(obj({ entry: int(), by: str(), text: str(), cut: bool() })),
-	more: bool(),
+	messages: arr(
+		obj({
+			entry: int(),
+			by: str(),
+			text: str(),
+			left: described(int(), "Characters left out after `text`: read on with `entry` and `from`"),
+		}),
+	),
+	more: described(
+		bool(),
+		"Newer ones follow; without `after`, older ones came before (`after: 0` starts at the first)",
+	),
 });
 
 /** What was said in a thread (see `ThreadWords`). */
 export type ThreadWords = Static<typeof ThreadWords>;
-
-/** One message by its entry, from a character on. */
-export const TextFrom = { entry: int({ min: 1 }), from: opt(int({ min: 0 })) };
-
-/** A part of a message, and how many characters follow it. */
-export const EntryText = obj({ text: str(), more: int() });
 
 /** A worktree asked for a new thread: its name (the thread's when left out) and what its branch starts from (`HEAD`). */
 export const WorktreeAsk = obj({ name: opt(str({ min: 1, max: 200 })), base: opt(str({ min: 1, max: 200 })) });
@@ -126,14 +141,13 @@ export const Worktree = obj({ folder: FolderPath, branch: str(), base: str() });
 export type Worktree = Static<typeof Worktree>;
 
 /**
- * What a new thread is started with: its name, what to do, the person's own words, when asked for its model, and
- * `worktree` for one that works in a git worktree of its own.
+ * What a new thread is started with: its name, what to do, when asked for its model, and `worktree` for one that works
+ * in a git worktree of its own.
  */
 export const Brief = {
 	title: str({ min: 1, max: 200 }),
 	brief: Text,
-	words: opt(str({ max: TEXT_MAX })),
-	model: opt(ModelChoice),
+	model: opt(described(ModelChoice, "Ids from pi__providers__model_provider__models")),
 	worktree: opt(WorktreeAsk),
 };
 
@@ -170,7 +184,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 	methods: {
 		/** Marks a thread resolved, or opens it again. */
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
-		/** Starts a thread: a new session in the workspace with `brief` as its first input, `words` the person's own. */
+		/** Starts a thread: a new session in the workspace with `brief` as its first input. */
 		start: method(obj(Brief), Started),
 		/** Gives a thread more to do or to know; `steer`: into the run under way. */
 		tell: method(obj({ thread: SessionId, message: Text, steer: opt(bool()) }), nul()),
@@ -178,12 +192,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		stop: method(obj({ thread: SessionId }), obj({ stopped: bool() })),
 		/** The threads as they stand. */
 		look: method(obj({}), Threads),
-		/** A thread's newest answers. */
-		answers: method(obj({ thread: SessionId, entries: opt(int({ min: 1, max: 100 })) }), ControlAnswer),
-		/** What was said in a thread after an entry, by whom. */
-		messages: method(obj({ thread: SessionId, ...MessagesFrom }), ThreadWords),
-		/** One message in a thread whole. */
-		message: method(obj({ thread: SessionId, ...TextFrom }), EntryText),
+		/** What was said in a thread, by whom. */
+		readThread: method(obj({ thread: SessionId, ...ReadFrom }), ThreadWords),
 		/**
 		 * What proposing `text` changes, checked: as instructions of this workspace named `name`, or in place of the text of
 		 * `instructions`, which must be this workspace's own. It writes nothing.
@@ -209,7 +219,7 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		coordinate: {
 			label: messages.message("tickCoordinate"),
 			for: "agents",
-			gives: ["mark", "start", "tell", "stop", "look", "answers", "messages", "message", "proposal", "proposed"],
+			gives: ["mark", "start", "tell", "stop", "look", "readThread", "proposal", "proposed"],
 			atLeast: participant,
 		},
 		report: {

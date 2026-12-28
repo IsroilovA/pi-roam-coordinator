@@ -185,7 +185,7 @@ describe("a thread with a worktree", () => {
 		const top = join(folder, "trees", "shop", "fix-login");
 		assert.deepEqual(worktree, { folder: top, branch: "coordinator/fix-login", base: "HEAD" });
 		const said = await saidIn(world, thread, (text) => text.includes("Fixed."), "the thread's answer");
-		assert.match(said, /You work in a git worktree made for you: [^\n]*\n\nFix it\./);
+		assert.match(said, /You work in your own git worktree: [^\n]*\n\nFix it\./);
 		assert.ok(said.includes(`${join(top, "web")}\ncoordinator/fix-login\none`), said);
 		assert.equal(git("branch", "--show-current"), "main");
 	});

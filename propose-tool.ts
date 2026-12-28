@@ -1,5 +1,5 @@
 // The coordinator's tool for changing the workspace's instructions, which it can only ask people for (`proposal.ts`): its
-// card shows in the chat, under the call. It answers at once; what came of it is told by the server (`proposals.ts`).
+// card shows in the chat, under the call. It answers at once; the server tells it only of a change that isn't written (`proposals.ts`).
 
 import { type Ctx, obj, opt, type PiRoamPrincipal, SessionRequestReceipt, str } from "@earendil-works/pi-roam/v1";
 import { InstructionsId, InstructionsText } from "@earendil-works/pi-roam/v1/prompt";
@@ -15,12 +15,9 @@ export function proposeTool(coordinator: CoordinatorId): HarnessTool {
 	return defineTool({
 		name: toolName("propose"),
 		description:
-			"Proposes a change of this workspace's instructions, which you and every thread read, when a person asked for " +
-			"one: a person who may change them approves or declines it on a card in this chat, and only then it is " +
-			"written. `text` the whole new text; `instructions` the ones it replaces the text of, an `id` from the " +
-			"<instructions> in your prompt (keep what should stay; only this workspace's own, those from above are " +
-			"refused), or `name` for new ones, a short name for what they are about; `why` in a sentence who asked for " +
-			"what. Answers `{ request, status }` at once: end your turn, you hear by yourself what came of it.",
+			"Proposes a change to this workspace's instructions, which you and every thread read. A person approves it on a " +
+			"card here before it's written. `text`: the whole new text. `instructions`: the id of the one to replace, or " +
+			"`name` for a new one. `why`: who asked for what.",
 		parameters: obj({
 			instructions: opt(InstructionsId),
 			name: opt(str({ min: 1, max: 200 })),

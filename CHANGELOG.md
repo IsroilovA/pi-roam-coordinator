@@ -2,7 +2,8 @@
 
 ### Added
 
-- The coordinator can give a thread that changes code a git worktree and a branch of its own, from a base it names.
+- The coordinator can give a thread a git worktree and a branch of its own, from a base it names, to change code in
+  parallel with others.
 - **Coordinator**, a setting for all of Pi, a project or a coordinator: how many threads work at once, and the folder
   worktrees go in.
 - The coordinator's instructions, in **Context**: its own to open and edit beside the chat, and those from the project and
@@ -19,6 +20,13 @@
 - In a small window the chat, the threads and the context are tabs, as on a phone.
 - What the work is for is written in Pi's Instructions, also in the form that makes a coordinator, and agents making one
   give `instructions` instead of `goal`, where they are Admin.
+- The coordinator and its threads are told in far fewer words how to work here.
+- The coordinator reads a thread with one tool, `read`: its latest messages, those after one, or one whole. It took the
+  place of `answers` and `message`.
+- A thread starts with its brief alone; `start` has no `words` any more.
+- Of a thread's long answer the coordinator reads the start and the end, and the rest when it needs it. The chat still
+  has all of it.
+- The coordinator is told that there is room for refused work, and no longer why.
 - The coordinator's name, **Share** and **Set up** are in one row over the chat.
 - Threads no longer make worktrees by themselves: they work in the folder they were started in.
 - **Threads at once** moved there from each coordinator's own settings. One you had changed is 4 again: set it anew.
