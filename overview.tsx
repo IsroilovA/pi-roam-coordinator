@@ -19,8 +19,8 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { reasonOf, TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useEffect, useRef } from "react";
-import styles from "./app.module.css";
 import type { CoordinatorKind } from "./contract.ts";
+import styles from "./coordinator.module.css";
 import { GROUPS, type Group, type Thread } from "./groups.ts";
 import { HoldState } from "./hold-state.tsx";
 import { messages } from "./messages.ts";

@@ -1,4 +1,4 @@
-// The app in a browser on a real server with faux models, at desktop and phone width: a coordinator with threads that
+// The coordinator in Coding, in a browser on a real server with faux models, at desktop and phone width: a coordinator with threads that
 // ask, work, are done and resolved. What a person does there goes through the page: a question answered in the overview,
 // a thread opened, written to and resolved, and Back from each step. With `COORDINATOR_SHOTS` naming a folder it leaves
 // screenshots there. Runs only with `CHROMIUM_BIN`.
@@ -7,7 +7,14 @@ import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, MyMarks, type SessionId, withTicks } from "@earendil-works/pi-roam/v1";
+import {
+	BACKGROUND_CONTEXT as context,
+	MyMarks,
+	type SessionId,
+	type ViewId,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { ReadAt } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type Browser,
@@ -126,7 +133,7 @@ async function busy(world: World): Promise<Tea & { readonly black: SessionId; re
 	};
 }
 
-describe("the app", () => {
+describe("the view", () => {
 	it("answers a question in the overview, opens, steers and resolves a thread, and goes Back", BROWSER, async () => {
 		const world = await opened(DESKTOP);
 		const tea = await busy(world);
@@ -182,8 +189,8 @@ describe("the app", () => {
 		await shot(b, "6-desktop-new");
 		await b.back();
 		await b.click("[data-coordinator-set-up]");
-		await b.wait(shown("[data-coordinator-settings-screen]"));
-		await b.settled("[data-coordinator-settings-screen]");
+		await b.wait(shown(`[data-coding-place-settings="${tea.place}"]`));
+		await b.settled("[data-coding-place-settings]");
 		await shot(b, "7-desktop-settings");
 		await b.back();
 		await b.wait(shown("[data-coordinator-result]"));
@@ -205,45 +212,104 @@ describe("the app", () => {
 		await b.click(`[data-coordinator-thread-row="${tea.green}"] a`);
 		await b.wait(shown(`[data-coordinator-thread="${tea.green}"] [data-composer]`));
 		await b.settled("[data-composer]");
-		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-title]") === null`), true);
+		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-tab]") === null`), true);
 		await shot(b, "13-phone-thread");
 		await b.back();
 		await b.wait(shown("[data-coordinator-request]"));
 		await b.click(`[data-coordinator-tab="context"]`);
 		await b.wait(shown("[data-coordinator-result]"));
 		await shot(b, "14-phone-context");
-		await page.open("/?app=badlogic.coordinator.app");
-		await b.wait(shown("[data-coordinator-waits]"));
-		await shot(b, "15-phone-home");
 	});
 
-	it("lists the coordinators at home, makes one there, and is on Home as a tile", BROWSER, async () => {
-		const world = await opened(DESKTOP, "dark");
-		const tea = await busy(world);
+	it(
+		"stands beside the sidebar, which says what waits; a thread opens beside the chat or, from there, whole",
+		BROWSER,
+		async () => {
+			const world = await opened(DESKTOP, "dark");
+			const tea = await busy(world);
+			const b = page.browser;
+			await page.open(`/at/w/${tea.place}`);
+			await b.wait(shown(`[data-coding-row="${tea.place}"]`));
+			await b.wait(shown(`[data-coordinator-row-waits="1"]`));
+			await b.wait(shown("[data-coordinator-request]"));
+			await b.settled("[data-coordinator-request]");
+			await shot(b, "21-sidebar-dark");
+			// A report's thread opens beside the chat it stands in, and so does what it made.
+			await b.click(`[data-coordinator-report="${tea.green}"] a`);
+			await b.wait(shown(`[data-coordinator-thread="${tea.green}"] [data-composer]`));
+			assert.equal(await b.evaluate(shown(`[data-transcript-session="${tea.session}"]`)), true);
+			await b.click("[data-coordinator-made]");
+			await b.wait(
+				`document.querySelector("[data-coordinator-screen]").textContent.includes("Steep for 2-3 minutes")`,
+			);
+			await b.back();
+			await b.wait(shown(`[data-coordinator-thread="${tea.green}"]`));
+			await b.click("[data-coordinator-whole]");
+			await b.wait(shown(`[data-coding-session="${tea.green}"] [data-composer]`));
+			await b.wait(`document.querySelector("[data-coordinator-screen]") === null`);
+			await shot(b, "22-thread-whole-dark");
+			await b.back();
+			await b.wait(shown(`[data-coordinator-thread="${tea.green}"]`));
+			// The coordinator's own session is the chat here, wherever a link to it comes from.
+			await page.open(`/at/w/${tea.session}`);
+			await b.wait(shown(`[data-coordinator-screen="${tea.place}"] [data-transcript-session="${tea.session}"]`));
+		},
+	);
+
+	it("keeps the width someone dragged, and takes it back on a double click", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const tea = await coordinatorAnswering(world, ["Hi."], { goal: "Short brewing notes" });
 		const b = page.browser;
-		await page.open("/");
-		await b.wait(shown(`[data-app-tile="badlogic.coordinator.tile"]`));
-		await b.settled(`[data-app-tile="badlogic.coordinator.tile"]`);
-		await shot(b, "21-home-tile");
-		await b.click(`[data-app-tile="badlogic.coordinator.tile"]`);
-		await b.wait(shown(`[data-coordinator-place="${tea.place}"] [data-coordinator-waits="1"]`));
-		await b.wait(shown(`[data-coordinator-place="${tea.place}"] [data-coordinator-works="1"]`));
-		await b.settled("[data-coordinator-make-new]");
-		await shot(b, "22-list-dark");
-		await b.click("[data-coordinator-make-new]");
-		await b.wait(shown("[data-coordinator-make]"));
-		await b.type("[data-coordinator-make] textarea", "A garden plan");
-		await b.settled("[data-coordinator-make]");
-		await shot(b, "23-make-dark");
-		await b.click("[data-things-make-go]");
-		await b.wait(shown("[data-coordinator-no-threads]"));
+		const line = `document.querySelector("[data-coordinator-divider]")`;
+		const at = () => b.evaluate<number>(`Math.round(${line}.getBoundingClientRect().left)`);
+		const mouse = (type: string, x: number, clickCount = 1) =>
+			b.call("Input.dispatchMouseEvent", { type, x, y: 400, button: "left", buttons: 1, clickCount });
+		await page.open(`/at/w/${tea.place}`);
 		await b.wait(shown("[data-coordinator-screen] [data-composer]"));
 		await b.wait(shown("[data-coordinator-first]"));
-		await shot(b, "24-new-dark");
+		await shot(b, "23-new");
+		const first = await at();
+		await mouse("mousePressed", first);
+		await mouse("mouseMoved", first - 60);
+		await mouse("mouseReleased", first - 60);
+		assert.ok(Math.abs((await at()) - (first - 60)) <= 1);
 		await page.open(`/at/w/${tea.place}`);
+		await b.wait(shown("[data-coordinator-divider]"));
+		assert.ok(Math.abs((await at()) - (first - 60)) <= 1, "kept");
+		// Neither side gets smaller than it can be read in.
+		await mouse("mousePressed", await at());
+		await mouse("mouseMoved", 0);
+		await mouse("mouseReleased", 0);
+		const least = await b.evaluate<number>(`${line}.previousElementSibling.getBoundingClientRect().width`);
+		assert.ok(least >= 318, String(least));
+		await b.evaluate(`${line}.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))`);
+		await b.wait(`Math.abs(${line}.getBoundingClientRect().left - ${first}) <= 1`);
+	});
+
+	it("is tabs beside the sidebar where both don't fit", BROWSER, async () => {
+		const world = await opened({ ...DESKTOP, width: 1000 });
+		const tea = await busy(world);
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}/-/~threads?app=pi.coding.app`);
+		await b.wait(shown(`[data-coordinator-tab="chat"]`));
 		await b.wait(shown("[data-coordinator-request]"));
+		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-divider]") === null`), true);
 		await b.settled("[data-coordinator-request]");
-		await shot(b, "25-desktop-dark");
+		await shot(b, "24-small-window");
+	});
+
+	it("shows one made to open in the app there was before", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		await as(world, world.owner, async (ctx) => {
+			const app = "badlogic.coordinator.app" as ViewId;
+			const rename = withTicks(await ctx.get(Workspace, { workspace: tea.place }), "rename")!;
+			await rename.setOpensWith({ opensWith: { kind: "app", app } }, ctx);
+		});
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.wait(shown(`[data-coding-row="${tea.place}"]`));
+		await b.wait(shown("[data-coordinator-screen] [data-composer]"));
 	});
 
 	const map = process.env.MAP_PLUGIN;
@@ -328,8 +394,8 @@ describe("the app", () => {
 		const { tea, thread } = at!;
 		const b = page.browser;
 		await page.open(`/at/w/${thread}`);
-		await b.wait(shown(`[data-coordinator-guest="${thread}"] [data-composer]`));
-		await b.settled("[data-coordinator-guest]");
+		await b.wait(shown(`[data-coding-session="${thread}"] [data-composer]`));
+		await b.settled("[data-composer]");
 		await shot(b, "31-guest");
 		const text = await b.text("body");
 		assert.doesNotMatch(text, /Black tea|secret goal/);

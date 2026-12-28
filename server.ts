@@ -1,5 +1,5 @@
-// The coordinator plugin on the server: its store, the coordinated workspace (opening with the app, made with its
-// Coordinator and session defaults), the Coordinator (its session made right after it), the settings a place may
+// The coordinator plugin on the server: its store, the coordinated workspace (made with its Coordinator
+// and session defaults), the Coordinator (its session made right after it), the settings a place may
 // override and the list of what a workspace and its threads made.
 
 import { defineFacet, forbidden, type SessionId, Workspace } from "@earendil-works/pi-roam/v1";
@@ -34,7 +34,6 @@ import {
 import {
 	COORDINATOR_SWITCHES,
 	CoordinatedWorkspace,
-	CoordinatorApp,
 	CoordinatorKind,
 	CoordinatorToolsKind,
 	Results,
@@ -98,7 +97,6 @@ export default defineFacet((host, self) => {
 			const defaults: SessionDefaults = { model: above.model, location, shared: true, opensWith: above.opensWith };
 			return {
 				private: input.private ?? false,
-				opensWith: { kind: "app", app: CoordinatorApp },
 				requires,
 				things: [
 					{ kind: SessionDefaultsKind, name: "Session defaults", input: { defaults }, fixed: true },

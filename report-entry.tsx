@@ -7,8 +7,8 @@ import type { SessionId } from "@earendil-works/pi-roam/v1";
 import { ExpandLessIcon, ExpandMoreIcon, useKindIcon, useLinks, useMessages } from "@earendil-works/pi-roam/v1/web";
 import type { EntryRendererProps } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useState } from "react";
-import styles from "./app.module.css";
 import type { Made, ReportData } from "./contract.ts";
+import styles from "./coordinator.module.css";
 import { messages } from "./messages.ts";
 import { lineOf } from "./words.ts";
 

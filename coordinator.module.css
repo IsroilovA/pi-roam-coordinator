@@ -1,5 +1,5 @@
-/* The app: a workspace's title row over its chat and its panel, the lists' rows, and the coordinators at home. An app
- * draws the main area to its edges, so each part insets what it draws. Elanor's tokens only. */
+/* A coordinated workspace's view: its chat and its panel side by side, or one at a time, and the lists' rows. It is drawn
+ * inside another app's main area, which insets it. Elanor's tokens only. */
 
 .screen {
 	flex: 1;
@@ -7,76 +7,122 @@
 	min-inline-size: 0;
 	display: flex;
 	flex-direction: column;
-	--edge: var(--semantic-dimension-space-padding-large);
 	--head: calc(var(--semantic-dimension-size-large) + var(--semantic-dimension-space-padding-xx-small));
+	--gutter: var(--semantic-dimension-space-padding-large);
+	/* The transcript's own side padding: what stands above it lines up with its text. */
+	--column: var(--semantic-dimension-space-padding-medium);
 }
 
-.title {
-	padding: var(--semantic-dimension-space-padding-small) var(--edge);
+/* The line between them stops where either would be too small to read in; `room.ts` gives both up before that. */
+.columns {
+	--least: 20rem;
+	flex: 1;
+	min-block-size: 0;
+	display: grid;
+	grid-template-rows: minmax(0, 1fr);
+	grid-template-columns: minmax(0, 1fr) auto clamp(
+			var(--least),
+			calc(var(--panel-share) * 100%),
+			calc(100% - var(--least))
+		);
+}
+
+.main,
+.side {
+	min-block-size: 0;
+	min-inline-size: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+.main {
+	padding-inline-end: var(--gutter);
+}
+
+.side {
+	padding-inline-start: var(--gutter);
+}
+
+/* A hairline, the strip taking the pointer wider than it, as Coding's sidebar and the pane splits have it. */
+.divider {
+	position: relative;
+	inline-size: var(--semantic-dimension-border-width-default);
+	background: var(--semantic-color-border-secondary);
+	cursor: col-resize;
+	outline: none;
+	touch-action: none;
+	z-index: 1;
+}
+
+.divider::before {
+	position: absolute;
+	inset-block: 0;
+	inset-inline: calc(-1 * var(--semantic-dimension-space-padding-small));
+	content: "";
+}
+
+.divider:hover {
+	background: var(--semantic-color-border-primary);
+}
+
+.divider:focus-visible {
+	background: var(--semantic-color-focus-ring);
+}
+
+@media (forced-colors: active) {
+	.divider {
+		background: CanvasText;
+		forced-color-adjust: none;
+	}
+}
+
+/* As tall as the panel's row of tabs beside it, so one line runs under both. */
+.head {
+	flex: none;
+	display: flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	box-sizing: border-box;
+	block-size: var(--head);
+	padding-inline: var(--column);
 	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
 }
 
-a.goal {
+.title {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	margin: 0;
+	overflow: hidden;
+	font: var(--semantic-typography-ui-primary);
+	font-weight: 600;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+/* The goal gives way first. */
+.goal {
+	flex: 1 1000 0;
+	min-inline-size: 0;
+	overflow: hidden;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
 	text-decoration: none;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 
 a.goal:hover {
 	color: var(--semantic-color-text-primary);
 }
 
-.goal {
-	min-inline-size: 0;
-	overflow: hidden;
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-secondary);
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-.columns {
-	flex: 1;
-	min-block-size: 0;
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-
-.main {
-	min-block-size: 0;
-	min-inline-size: 0;
-	display: flex;
-	flex-direction: column;
-}
-
-/* As tall as the panel's row of tabs beside it, so one line runs under both. */
-.chatHead {
-	flex: none;
-	display: flex;
-	align-items: center;
-	block-size: var(--head);
-	margin: 0;
-	padding-inline: var(--edge);
-	border-block-end: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
-	font: var(--semantic-typography-ui-primary);
-}
-
 .first {
 	margin: 0;
-	padding: var(--semantic-dimension-space-padding-large) var(--edge);
+	padding: var(--semantic-dimension-space-padding-large) var(--column);
 	color: var(--semantic-color-text-secondary);
 	font: var(--semantic-typography-ui-primary);
 }
-
-.side {
-	min-block-size: 0;
-	display: flex;
-	flex-direction: column;
-	border-inline-start: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
-}
-
 .chat,
 .frame,
-.guest,
-.phone,
 .panel {
 	flex: 1;
 	min-block-size: 0;
@@ -85,8 +131,7 @@ a.goal:hover {
 	flex-direction: column;
 }
 
-.frame > *,
-.guest > * {
+.frame > * {
 	flex: 1;
 	min-block-size: 0;
 }
@@ -130,15 +175,13 @@ a.goal:hover {
 }
 
 .body,
-.hosted,
-.settings {
+.hosted {
 	flex: 1;
 	min-block-size: 0;
 	overflow: auto;
 }
 
-.hosted,
-.settings {
+.hosted {
 	display: flex;
 	flex-direction: column;
 	padding: var(--semantic-dimension-space-padding-large);
@@ -150,7 +193,6 @@ a.goal:hover {
 	display: flex;
 	flex-direction: column;
 	justify-content: center;
-	padding-inline: var(--edge);
 }
 
 .groups > [data-coordinator-no-threads],
@@ -255,12 +297,6 @@ a.goal:hover {
 	color: var(--semantic-color-text-primary);
 }
 
-.works {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--semantic-dimension-space-gap-x-small);
-}
-
 .words {
 	flex: 1;
 	min-inline-size: 0;
@@ -315,11 +351,6 @@ a.goal:hover {
 	margin-inline: var(--semantic-dimension-space-gap-x-small);
 	color: var(--semantic-color-text-secondary);
 	font-weight: 400;
-}
-
-.waits {
-	color: var(--semantic-color-text-primary);
-	font-weight: 600;
 }
 
 .time {
@@ -423,17 +454,8 @@ a.goal:hover {
 	block-size: var(--semantic-dimension-size-icon-small);
 }
 
-.all {
-	display: inline-flex;
-	color: var(--semantic-color-icon-secondary);
-}
-
-.all svg {
-	inline-size: var(--semantic-dimension-size-icon);
-	block-size: var(--semantic-dimension-size-icon);
-}
-
 .barName {
+	flex: 1;
 	min-inline-size: 0;
 	overflow: hidden;
 	font: var(--semantic-typography-ui-primary);
@@ -460,27 +482,4 @@ a.goal:hover {
 
 .goalField > button {
 	align-self: flex-end;
-}
-
-.page {
-	padding-block: var(--semantic-dimension-space-padding-large);
-}
-
-.home {
-	display: flex;
-	flex-direction: column;
-	gap: var(--semantic-dimension-space-gap-large);
-	max-inline-size: 48rem;
-	margin-inline: auto;
-}
-
-@media (width < 48rem) {
-	.screen {
-		--edge: var(--semantic-dimension-space-padding-medium);
-	}
-
-	.hosted,
-	.settings {
-		padding: var(--semantic-dimension-space-padding-medium);
-	}
 }

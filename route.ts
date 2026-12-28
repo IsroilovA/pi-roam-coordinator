@@ -1,78 +1,87 @@
-// The app's piece of the address (`appRoute`) and what a coordinated workspace shows beside its chat for an address
-// (`shownAt`): one of the panel's tabs, a thread, a new thread's start, or whatever else the address names (a document,
-// a place below). Every one is a link and a step of the browser's Back.
+// The view's piece of the address (`viewRoute`): what a coordinated workspace shows beside its chat. Every one is a step
+// of the browser's Back. An app hosting the view reads its own segments first, so none of these is one of Coding's
+// (`~new`, `~thing`, `~side`, `~settings`, `~inbox`, `~c`, `~entry`).
 
-import type { SessionId, ThingId, WorkspaceId } from "@earendil-works/pi-roam/v1";
+import { type SessionId, sessionOf, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { RouteShape, Target, ViewRoute } from "@earendil-works/pi-roam/v1/web";
 
-/**
- * The app's piece: none is the workspace itself (its chat, on a desktop beside its threads), `~threads` and `~context`
- * the panel's tabs (on a phone each a screen), `~new` the start of a thread, `~settings` the Settings face of what the
- * address names. A thread has no piece: its address is its session's own, which opens for a guest of it alone too.
- */
-export type AppRoute =
-	| { readonly kind: "chat" }
-	| { readonly kind: "threads" }
-	| { readonly kind: "context" }
-	| { readonly kind: "new" }
-	| { readonly kind: "settings" };
-
-/** The app's route, as its parts get it. */
-export type Route = ViewRoute<AppRoute>;
-
-/** The workspace itself. */
-export const CHAT: AppRoute = { kind: "chat" };
-
-/** The piece showing the focus's Settings face (`appView`'s `settingsPiece`). */
-export const SETTINGS: AppRoute = { kind: "settings" };
-
-export const appRoute: RouteShape<AppRoute> = {
-	parse: (segments) => {
-		const [first] = segments;
-		switch (first) {
-			case "~threads":
-			case "~context":
-			case "~new":
-			case "~settings":
-				return segments.length === 1 ? { value: { kind: KINDS[first] }, inner: [] } : undefined;
-			default:
-				return { value: CHAT, inner: segments };
-		}
-	},
-	format: (value) => (value.kind === "chat" ? [] : [`~${value.kind}`]),
-};
-
-const KINDS = { "~threads": "threads", "~context": "context", "~new": "new", "~settings": "settings" } as const;
-
-/** What a coordinated workspace shows beside its chat. */
-export type Shown =
+/** What shows beside the chat: one of the lists, a new thread's start, a thread, or a thing made here. */
+export type Beside =
+	/** The workspace itself: its chat, the threads beside it where there is room. */
 	| { readonly kind: "chat" }
 	| { readonly kind: "threads" }
 	| { readonly kind: "context" }
 	| { readonly kind: "new" }
 	| { readonly kind: "thread"; readonly session: SessionId }
-	| { readonly kind: "target"; readonly target: Extract<Target, { readonly kind: "workspace" | "thing" }> };
+	/** A document, a widget, a board, seen from `workspace`; the piece after it is its own view's. */
+	| { readonly kind: "thing"; readonly workspace: WorkspaceId; readonly thing: ThingId };
 
-/** What the address names besides its piece: the workspace itself, one of its sessions, a thing, or a place below. */
-export type Focus =
-	| { readonly kind: "here" }
-	| { readonly kind: "session"; readonly session: SessionId }
-	| { readonly kind: "thing"; readonly workspace: WorkspaceId; readonly thing: ThingId }
-	| { readonly kind: "place"; readonly workspace: WorkspaceId };
+/** The view's route, as its parts get it. */
+export type Route = ViewRoute<Beside>;
 
-/** What shows for `route` and `focus`, `own` the coordinator's own session. */
-export function shownAt(route: AppRoute, focus: Focus, own: SessionId | null): Shown {
-	switch (focus.kind) {
-		case "thing":
-			return { kind: "target", target: focus };
-		case "place":
-			return { kind: "target", target: { kind: "workspace", workspace: focus.workspace } };
-		case "session":
-			return focus.session === own ? CHAT_SHOWN : { kind: "thread", session: focus.session };
-		case "here":
-			// The Settings face is drawn before this is asked.
-			return route.kind === "settings" ? CHAT_SHOWN : route;
-	}
+export const CHAT = { kind: "chat" } as const satisfies Beside;
+export const THREADS = { kind: "threads" } as const satisfies Beside;
+export const CONTEXT = { kind: "context" } as const satisfies Beside;
+export const NEW = { kind: "new" } as const satisfies Beside;
+
+const LISTS = new Map<string, Beside>([
+	["~threads", THREADS],
+	["~context", CONTEXT],
+	["~start", NEW],
+]);
+
+export const viewRoute: RouteShape<Beside> = {
+	parse: (segments) => {
+		const [first, id, thing, ...inner] = segments;
+		if (first === undefined) return { value: CHAT, inner: [] };
+		const list = segments.length === 1 ? LISTS.get(first) : undefined;
+		if (list !== undefined) return { value: list, inner: [] };
+		// Anything may be typed into an address: an id of nothing is "Not available" where it is looked up.
+		if (!id) return undefined;
+		const workspace = id as WorkspaceId;
+		if (first === "~thread" && segments.length === 2)
+			return { value: { kind: "thread", session: sessionOf(workspace) }, inner: [] };
+		if (first === "~made" && thing) return { value: { kind: "thing", workspace, thing: thing as ThingId }, inner };
+		return undefined;
+	},
+	format: (value) => {
+		switch (value.kind) {
+			case "chat":
+				return [];
+			case "threads":
+			case "context":
+				return [`~${value.kind}`];
+			case "new":
+				return ["~start"];
+			case "thread":
+				return ["~thread", value.session];
+			case "thing":
+				return ["~made", value.workspace, value.thing];
+		}
+	},
+};
+
+/**
+ * Where `target` shows beside the chat: a thing does, and a session that is a thread here (`threads`) or the chat's own;
+ * `undefined` for anything else, which opens where the page opens it.
+ */
+export function besideOf(target: Target, own: SessionId | null, threads: ReadonlySet<SessionId>): Beside | undefined {
+	if (target.kind === "thing") return { kind: "thing", workspace: target.workspace, thing: target.thing };
+	if (target.kind !== "workspace") return undefined;
+	const session = sessionOf(target.workspace);
+	if (session === own) return CHAT;
+	return threads.has(session) ? { kind: "thread", session } : undefined;
 }
 
-const CHAT_SHOWN: Shown = { kind: "chat" };
+/** A link's address of a workspace or a thing alone (page.md, "The address and links"), with no face and no piece. */
+const PLAIN = /\/at\/w\/([^/?#]+)(?:\/t\/([^/?#]+))?(?:\?from=[^&#]*)?$/;
+
+/** What a link's `href` names where it names a workspace or a thing and nothing about how it shows. */
+export function linkedTarget(href: string): Target | undefined {
+	const [, id, thing] = PLAIN.exec(href) ?? [];
+	if (id === undefined) return undefined;
+	const workspace = id as WorkspaceId;
+	return thing === undefined
+		? { kind: "workspace", workspace }
+		: { kind: "thing", workspace, thing: thing as ThingId };
+}

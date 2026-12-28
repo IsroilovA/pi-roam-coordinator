@@ -3,7 +3,7 @@
 
 import { ErrorLine, NotAvailable, useMessages } from "@earendil-works/pi-roam/v1/web";
 import { useEffect, useState } from "react";
-import styles from "./app.module.css";
+import styles from "./coordinator.module.css";
 import { messages } from "./messages.ts";
 
 /** A hold's answer before it is ready, or instead. */

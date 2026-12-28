@@ -5,11 +5,21 @@
 - The coordinator can give a thread that changes code a git worktree and a branch of its own, from a base it names.
 - **Coordinator**, a setting for all of Pi, a project or a coordinator: how many threads work at once, and the folder
   worktrees go in.
+- The line between the chat and the threads can be dragged; how wide you left them is kept on each device.
+- The sidebar says how many threads of a coordinator wait for you.
+- **Open in full** for a thread or a document opened beside the chat.
 
 ### Changed
 
+- A coordinator opens in Coding, beside the sidebar, instead of in an app of its own. Those you have open there too.
+- In a small window the chat, the threads and the context are tabs, as on a phone.
+- The coordinator's name, goal, **Share** and **Set up** are in one row over the chat.
 - Threads no longer make worktrees by themselves: they work in the folder they were started in.
 - **Threads at once** moved there from each coordinator's own settings. One you had changed is 4 again: set it anew.
+
+### Removed
+
+- The Coordinator app, with its tile on Home and its list of all coordinators: they are in the sidebar.
 
 ## [0.2.0]
 

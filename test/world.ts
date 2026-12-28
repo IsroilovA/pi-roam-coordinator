@@ -350,7 +350,7 @@ export function questionsFor(world: World, who: PagePerson): Promise<readonly Re
 	});
 }
 
-/** The coordinated workspaces `who` sees anywhere in Pi, as the app at home lists them: name and path. */
+/** The coordinated workspaces `who` sees anywhere in Pi: name and path. */
 export function listedFor(world: World, who: PagePerson): Promise<readonly string[]> {
 	return as(world, who, async (ctx) => {
 		const places = await ctx.get(RolePlaces, {

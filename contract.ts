@@ -1,5 +1,5 @@
-// The coordinator's names, as data every facet imports: the app, the coordinated workspace (opening with the app and
-// made with a Coordinator), the Coordinator thing (its goal, its session and what it keeps of each thread), the settings
+// The coordinator's names, as data every facet imports: the coordinated workspace (made with a Coordinator) and
+// its view, the Coordinator thing (its goal, its session and what it keeps of each thread), the settings
 // a place may override (how many threads work at once, where their worktrees go) and what the page shows of what they
 // made. A thread is an ordinary session right below the workspace, whoever made it: what people may do with it, who
 // sees it and where it works are the session's own.
@@ -39,8 +39,8 @@ import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
 import { Run, RunOutcome } from "./run.ts";
 
-/** The app: the coordinator's conversation beside the workspace's threads. */
-export const CoordinatorApp = coordinatorPlugin.app("app");
+/** A coordinated workspace's own view: the coordinator's conversation beside the workspace's threads. */
+export const CoordinatorView = coordinatorPlugin.view("coordinator");
 
 /** The longest goal: a paragraph or a page, not a document. */
 export const GOAL_MAX = 8_000;
@@ -235,7 +235,7 @@ export const CoordinatorId = str<CoordinatorId>();
 export const CoordinatedSummary = defineSummary({ version: 1, schema: obj({ session: str() }), fields: [] });
 
 /**
- * A coordinated workspace: opens with the app, wherever it is made or moved; made with its Coordinator, its session
+ * A coordinated workspace: made with its Coordinator, its session
  * defaults (where its sessions work: `location`, the nearest defaults' when left out) and, right after, its
  * coordinator's session. The threads are the other sessions right below it.
  */

@@ -4,12 +4,9 @@ One conversation that never ends, with a coordinator: you write everything there
 starts a thread for each piece of work, several at once. Beside the chat you see which threads work, which are done and
 which wait for you, and you answer a thread's question right there. Experimental: it changes as we use it.
 
-<picture>
-  <source media="(prefers-reduced-motion: reduce)" srcset="docs/coordinator-still.png">
-  <img src="docs/coordinator.webp" alt="One message asks for two tea notes and a price comparison. Three threads start beside the chat, one asks how strong black tea should be and is answered in the list, their reports come into the chat, and the finished price table is opened.">
-</picture>
+![A coordinator in Coding, beside the sidebar: the chat, where one message started three threads and one reported back, and next to it the threads, one of them asking how strong black tea should be.](docs/coordinator.png)
 
-*The app is real, its model's answers are scripted.*
+*Pi Roam is real, its model's answers are scripted.*
 
 ## Install
 
@@ -21,15 +18,20 @@ pi-roam plugin install https://github.com/badlogic/pi-roam-coordinator
 ```
 
 It makes no coordinator by itself, only two Global settings: **Coordinator**, how many threads work at once and where
-their worktrees go, and **Coordinator tools**, the switch for the tool with which agents make one. Press its tile on
-Home, then **New coordinator**; or **+ New** in any place, then Coordinator. An agent makes one when asked to, where it
-may make places.
+their worktrees go, and **Coordinator tools**, the switch for the tool with which agents make one. Use
+**+ New** in Coding's sidebar or in any place, then Coordinator. An agent makes one when asked to, where it may make
+places.
 
 ## How it works
 
 - **A coordinator** is a place. It holds the coordinator's own session, the chat, and its threads: ordinary sessions
   right beside it. So a thread can be opened, written to (also while it works), stopped, given another model or machine,
   renamed, moved, shared and archived as any session. You can start one yourself; the coordinator knows of it.
+- **Where it is:** in Coding, a row in the sidebar with its threads below it, and a number on it while some of them wait
+  for you. Pressed, it shows its chat with the panel beside it, Threads and Context. Drag the line between them to give
+  either more room; double-click it to put it back. In a small window and on a phone they are tabs instead.
+- **Beside or whole:** a thread opened from the chat or the list opens beside the chat, **Open in full** gives it the
+  whole screen; opened from the sidebar it is there at once.
 - **Threads** is the list, by what each needs from you: waiting for you (it asks you something, or it failed), working,
   new for you, idle, and resolved (marked so by you or the coordinator, or quiet for a week). A row says in a sentence
   where the thread stands.
@@ -52,7 +54,7 @@ may make places.
   worktrees go in a folder of Pi's on the threads' machine.
 - **Both are in the setting Coordinator**: set them in the Global settings, and **Override here**, both together, in a
   project's or a coordinator's. Disabled there, they are as they were at first.
-- **The goal:** what the work is for; every thread reads it. The line under the coordinator's name opens it.
+- **The goal:** what the work is for; every thread reads it. The line beside the coordinator's name opens it.
 - **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own. With a plugin
   installed that draws places and their settings, it may open there instead.
 
@@ -76,7 +78,6 @@ someone the chat's session alone was shared with. Their role in the place decide
   limit while Private; any other Private session doesn't, as being held back by it would tell that it is there.
 - **Sharing one thread** shows someone that thread and nothing else of the place. Its agent knows the place's goal,
   though, and may repeat it: share a thread only with people who may know it.
-- The app's list on Home shows every coordinator you can open, wherever it is.
 
 ## Limits
 
@@ -112,6 +113,6 @@ npm install --ignore-scripts
 npm run format
 npm run check
 npm test
-# the app in a real browser (a Chromium at CHROMIUM_BIN), leaving screenshots in a folder:
+# the coordinator in a real browser (a Chromium at CHROMIUM_BIN), leaving screenshots in a folder:
 CHROMIUM_BIN=<chromium> COORDINATOR_SHOTS=<folder> npm run test:page
 ```

@@ -4,7 +4,7 @@ import { messages as sessionsMessages } from "@earendil-works/pi-roam/v1/session
 import { useMessages } from "@earendil-works/pi-roam/v1/web";
 import { SessionMark, type SessionStatus } from "@earendil-works/pi-roam/v1/web/sessions";
 import { WorkingMark } from "@earendil-works/pi-roam/v1/web/transcript";
-import styles from "./app.module.css";
+import styles from "./coordinator.module.css";
 
 /** Status `status`'s mark; a failed one named by its `reason`. */
 export function StatusMark({

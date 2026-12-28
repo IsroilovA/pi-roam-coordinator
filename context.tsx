@@ -17,8 +17,8 @@ import {
 	useTargetNames,
 } from "@earendil-works/pi-roam/v1/web";
 import { TimeAgo } from "@earendil-works/pi-roam/v1/web/sessions";
-import styles from "./app.module.css";
 import { Results } from "./contract.ts";
+import styles from "./coordinator.module.css";
 import { HoldState } from "./hold-state.tsx";
 import { useMayMakeIn } from "./makes.ts";
 import { messages } from "./messages.ts";

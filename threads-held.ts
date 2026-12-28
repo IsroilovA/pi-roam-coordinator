@@ -20,6 +20,8 @@ export type ThreadsHeld =
 			readonly kind: "ready";
 			readonly groups: ReadonlyMap<Group, readonly Thread<RequestView>[]>;
 			readonly count: number;
+			/** All of them, by their sessions. */
+			readonly sessions: ReadonlySet<SessionId>;
 			/** Nothing was said here yet: no thread, and no answer of the coordinator's. */
 			readonly fresh: boolean;
 	  };
@@ -49,7 +51,8 @@ export function useThreads(workspace: WorkspaceId, held: CoordinatorHeld): Threa
 		const chat = hold.held.data.children.rows.find((row) => sessionOf(row.workspace) === own)?.presence;
 		const quiet =
 			chat?.kind === "present" && chat.attention === "none" && (chat.summary?.answeredAt ?? NO_TIME) === NO_TIME;
-		return { kind: "ready", groups, count: rows.length, fresh: rows.length === 0 && quiet };
+		const sessions = new Set(rows.map(({ session }) => session));
+		return { kind: "ready", groups, count: rows.length, sessions, fresh: rows.length === 0 && quiet };
 	}, [hold, notes, own, requests]);
 }
 

@@ -10,8 +10,8 @@ import {
 	type ThingSettingsProps,
 	useMessages,
 } from "@earendil-works/pi-roam/v1/web";
-import styles from "./app.module.css";
 import { type CoordinatorKind, GOAL_MAX } from "./contract.ts";
+import styles from "./coordinator.module.css";
 import { messages } from "./messages.ts";
 import { useTextDraft } from "./text-draft.ts";
 

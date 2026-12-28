@@ -13,8 +13,8 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { LocationPicker, useNearestDefaults } from "@earendil-works/pi-roam/v1/web/sessions";
 import { useState } from "react";
-import styles from "./app.module.css";
 import { GOAL_MAX } from "./contract.ts";
+import styles from "./coordinator.module.css";
 import { messages } from "./messages.ts";
 
 /** A new coordinated workspace's make input, as the form gives it. */
