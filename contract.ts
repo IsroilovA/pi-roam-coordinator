@@ -1,5 +1,5 @@
 // The coordinator's names, as data every facet imports: the coordinated workspace (made with a Coordinator) and
-// its view, the Coordinator thing (its goal, its session and what it keeps of each thread), the settings
+// its view, the Coordinator thing (its session and what it keeps of each thread), the settings
 // a place may override (how many threads work at once, where their worktrees go) and what the page shows of what they
 // made. A thread is an ordinary session right below the workspace, whoever made it: what people may do with it, who
 // sees it and where it works are the session's own.
@@ -23,6 +23,7 @@ import {
 	oneOf,
 	opt,
 	participant,
+	type RequestId,
 	SessionId,
 	type Static,
 	str,
@@ -34,16 +35,15 @@ import { BoardKind } from "@earendil-works/pi-roam/v1/canvas";
 import { ModelChoice, toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { WidgetKind } from "@earendil-works/pi-roam/v1/html-widgets";
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
+import { InstructionsId, InstructionsText } from "@earendil-works/pi-roam/v1/prompt";
 import { ControlAnswer, LocationChoiceInput } from "@earendil-works/pi-roam/v1/sessions";
 import { messages } from "./messages.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { InstructionsChange } from "./proposal.ts";
 import { Run, RunOutcome } from "./run.ts";
 
 /** A coordinated workspace's own view: the coordinator's conversation beside the workspace's threads. */
 export const CoordinatorView = coordinatorPlugin.view("coordinator");
-
-/** The longest goal: a paragraph or a page, not a document. */
-export const GOAL_MAX = 8_000;
 
 /** The longest line a thread shows of where it stands. */
 export const LINE_MAX = 200;
@@ -56,9 +56,6 @@ export const Limit = int({ min: 1, max: LIMIT_MAX });
 
 /** The longest text handed to a thread or back to the coordinator. */
 export const TEXT_MAX = 100_000;
-
-/** What the work is for, as its people wrote it. */
-export const Goal = str({ max: GOAL_MAX });
 
 /**
  * The folder new worktrees go in, as its people typed it: a full path, one from the machine's home (`~/worktrees`) or
@@ -154,25 +151,23 @@ export type Outcome = Static<typeof Outcome>;
 
 /**
  * A Coordinator: one per coordinated workspace, made with it and fixed there; the sessions right below the workspace
- * are its threads. `goal` what the work is for, `session` the coordinator's own session (`null` until it is made),
- * `threads` its notes on those the caller sees. A person who only has one of its threads reads `null` and
- * nothing of all this: the thread is theirs, the workspace isn't.
+ * are its threads. `session` the coordinator's own session (`null` until it is made), `threads` its notes on those the
+ * caller sees. A person who only has one of its threads reads `null` and nothing of all this: the thread is theirs, the
+ * workspace isn't. People set nothing on it: what the work is for and how it is done are Pi's Instructions there.
  *
  * Who may do what follows the roles at the place: a Viewer reads, a Participant marks threads resolved (and, by the
- * sessions' own rules, writes to the coordinator and the threads and answers their questions), an Editor configures.
+ * sessions' own rules, writes to the coordinator and the threads and answers their questions).
  * Coordinate and Report are the agents': the server lets only the coordinator's own session coordinate and lets a
  * session report only for itself.
  */
 export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
-	version: 2,
+	version: 3,
 	override: true,
 	state: {
-		goal: union([Goal, nul()]),
 		session: union([SessionId, nul()]),
 		threads: listOf(ThreadNote),
 	},
 	methods: {
-		setGoal: method(obj({ goal: Goal }), nul()),
 		/** Marks a thread resolved, or opens it again. */
 		setResolved: method(obj({ thread: SessionId, resolved: bool() }), nul()),
 		/** Starts a thread: a new session in the workspace with `brief` as its first input, `words` the person's own. */
@@ -189,6 +184,16 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 		messages: method(obj({ thread: SessionId, ...MessagesFrom }), ThreadWords),
 		/** One message in a thread whole. */
 		message: method(obj({ thread: SessionId, ...TextFrom }), EntryText),
+		/**
+		 * What proposing `text` changes, checked: as instructions of this workspace named `name`, or in place of the text of
+		 * `instructions`, which must be this workspace's own. It writes nothing.
+		 */
+		proposal: method(
+			obj({ instructions: opt(InstructionsId), name: opt(str({ min: 1, max: 200 })), text: InstructionsText }),
+			InstructionsChange,
+		),
+		/** Request `request` asks for such a change: what people answer is carried out and told to the coordinator. */
+		proposed: method(obj({ request: str<RequestId>() }), nul()),
 		/** The calling thread's own line. */
 		note: method(obj({ line: Line }), nul()),
 		/** A run of the calling session ended. */
@@ -197,14 +202,14 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 	ticks: {
 		read: {
 			label: messages.message("tickRead"),
-			gives: ["goal", "session", "threads"],
+			gives: ["session", "threads"],
 			atLeast: viewer,
 		},
 		mark: { label: messages.message("tickMark"), gives: ["read", "setResolved"], atLeast: participant },
 		coordinate: {
 			label: messages.message("tickCoordinate"),
 			for: "agents",
-			gives: ["mark", "start", "tell", "stop", "look", "answers", "messages", "message"],
+			gives: ["mark", "start", "tell", "stop", "look", "answers", "messages", "message", "proposal", "proposed"],
 			atLeast: participant,
 		},
 		report: {
@@ -213,13 +218,8 @@ export const CoordinatorKind = coordinatorPlugin.thing("coordinator", {
 			gives: ["read", "note", "ended"],
 			atLeast: participant,
 		},
-		configure: {
-			label: messages.message("tickConfigure"),
-			gives: ["mark", "setGoal"],
-			atLeast: { people: editor, agents: admin },
-		},
 	},
-	input: obj({ goal: opt(Goal) }),
+	input: obj({}),
 });
 
 /** A Coordinator's id. */
@@ -235,15 +235,15 @@ export const CoordinatorId = str<CoordinatorId>();
 export const CoordinatedSummary = defineSummary({ version: 1, schema: obj({ session: str() }), fields: [] });
 
 /**
- * A coordinated workspace: made with its Coordinator, its session
- * defaults (where its sessions work: `location`, the nearest defaults' when left out) and, right after, its
+ * A coordinated workspace: made with its Coordinator, its session defaults (where its sessions work: `location`, the
+ * nearest defaults' when left out), Pi's Instructions holding `instructions` where that is given and, right after, its
  * coordinator's session. The threads are the other sessions right below it.
  */
 export const CoordinatedWorkspace = coordinatorPlugin.workspace("workspace", {
 	leaf: false,
 	make: { atLeast: editor },
 	input: obj({
-		goal: opt(Goal),
+		instructions: opt(InstructionsText),
 		location: opt(LocationChoiceInput),
 		private: opt(bool()),
 	}),

@@ -11,11 +11,15 @@ import {
 	BACKGROUND_CONTEXT as context,
 	MyMarks,
 	type SessionId,
+	type ThingId,
 	type ViewId,
 	Workspace,
+	type WorkspaceId,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
-import { ReadAt } from "@earendil-works/pi-roam/v1/sessions";
+import { Project } from "@earendil-works/pi-roam/v1/coding";
+import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
+import { ReadAt, ROOT_MAIN } from "@earendil-works/pi-roam/v1/sessions";
 import {
 	type Browser,
 	callAnswer,
@@ -32,15 +36,21 @@ import {
 	as,
 	coordinating,
 	coordinatorAnswering,
+	holding,
+	instructionsAt,
+	makePlace,
 	modelAnswering,
 	newSession,
 	notesOf,
+	overridden,
 	pluginCopy,
 	questionsFor,
 	saidIn,
 	say,
 	script,
 	sessionsIn,
+	showing,
+	steering,
 	type Tea,
 	TOOLS,
 	type World,
@@ -107,7 +117,7 @@ async function busy(world: World): Promise<Tea & { readonly black: SessionId; re
 			"Three threads are on it: the green tea note, the black tea note and the shop prices. The black tea one will ask you how strong you like it.",
 			"The green tea note is done: the document **Green tea** has the three lines. The black tea note waits for your answer beside this chat.",
 		],
-		{ goal: "Short brewing notes for the kitchen wall, one per tea" },
+		{ instructions: "Short brewing notes for the kitchen wall, one per tea." },
 	);
 	const old = await newSession(world, tea.place, "Pick a font for the wall", {
 		model: await modelAnswering(world, ["Set in the serif you liked."]),
@@ -131,6 +141,33 @@ async function busy(world: World): Promise<Tea & { readonly black: SessionId; re
 		black: sessions.get("Write the black tea note")!,
 		green: sessions.get("Write the green tea note")!,
 	};
+}
+
+/** A coordinator that proposed another text for its instructions "Style", and proposes new ones when asked again. */
+async function proposed(world: World): Promise<{ readonly tea: Tea; readonly style: ThingId }> {
+	const tea = await coordinatorAnswering(world, ["Hi."]);
+	const text = "Short notes, one per tea.\nAmerican English.\n\nNo brand names.";
+	const style = await overridden(world, tea.place, InstructionsKind, "Style", { text });
+	const change = {
+		instructions: style,
+		text: text.replace("American", "British"),
+		why: "Badlogic asked for British English",
+	};
+	const sign = { name: "Signature", text: "Sign each note with the tea's name.", why: "Badlogic asked for it" };
+	const model = await modelAnswering(world, [
+		script(`return await ${TOOLS}propose(${JSON.stringify(change)});`),
+		"British English for all notes waits for your approval above.",
+		"✓",
+		script(`return await ${TOOLS}propose(${JSON.stringify(sign)});`),
+		"That waits for your approval too.",
+		"✓",
+	]);
+	await steering(world, world.owner, tea.session, async ({ agent }, ctx) => {
+		await withTicks(agent, "configure")!.setModel({ conversation: ROOT_MAIN, model }, ctx);
+	});
+	await say(world, tea.session, "From now on, British English in every note");
+	await questionsFor(world, world.owner);
+	return { tea, style };
 }
 
 describe("the view", () => {
@@ -258,7 +295,7 @@ describe("the view", () => {
 
 	it("keeps the width someone dragged, and takes it back on a double click", BROWSER, async () => {
 		const world = await opened(DESKTOP);
-		const tea = await coordinatorAnswering(world, ["Hi."], { goal: "Short brewing notes" });
+		const tea = await coordinatorAnswering(world, ["Hi."]);
 		const b = page.browser;
 		const line = `document.querySelector("[data-coordinator-divider]")`;
 		const at = () => b.evaluate<number>(`Math.round(${line}.getBoundingClientRect().left)`);
@@ -312,6 +349,128 @@ describe("the view", () => {
 		await b.wait(shown("[data-coordinator-screen] [data-composer]"));
 	});
 
+	it(
+		"shows its instructions and those from above, opens one beside the chat and has it edited there",
+		BROWSER,
+		async () => {
+			const world = await opened(DESKTOP);
+			const project = await makePlace(world, world.pi, Project.name, "Kitchen", { folder: world.t.home });
+			const inPlace = (place: WorkspaceId, name: string, text: string) =>
+				overridden(world, place, InstructionsKind, name, { text });
+			const house = await inPlace(world.pi, "House rules", "Be kind, and brief.");
+			await inPlace(project, "Kitchen style", "Metric units only.");
+			const off = await inPlace(project, "Old recipes", "Use cups.");
+			const tea = await coordinatorAnswering(world, ["Hi."], {
+				in: project,
+				instructions: "Short brewing notes for the kitchen wall.",
+			});
+			await inPlace(tea.place, "Names", "Name the leaves.");
+			await showing(world, tea.place, off, false);
+			const b = page.browser;
+			await page.open(`/at/w/${tea.place}/-/~context?app=pi.coding.app`);
+			await b.wait(`document.querySelectorAll("[data-coordinator-instructions]").length === 2`);
+			await b.wait(shown("[data-coordinator-above-fold]"));
+			assert.match(await b.text("[data-coordinator-above-fold]"), /^2 more from Kitchen, Global/);
+			await b.click("[data-coordinator-above-fold]");
+			await b.wait(`document.querySelectorAll("[data-coordinator-instructions]").length === 4`);
+			assert.doesNotMatch(await b.text("[data-coordinator-context]"), /Old recipes/);
+			await b.settled("[data-coordinator-context]");
+			await shot(b, "51-context");
+			// One from above is only read here: it is changed where it lives.
+			await b.click(`[data-coordinator-instructions="${house}"]`);
+			await b.wait(shown(`[data-things-thing-settings="above"] [data-instructions-text]`));
+			await b.settled(`[data-things-thing-settings]`);
+			await shot(b, "52-context-above");
+			await b.back();
+			await b.wait(shown("[data-coordinator-context]"));
+			await b.evaluate(`document.querySelectorAll("[data-coordinator-instructions]")[0].click()`);
+			await b.wait(shown(`[data-things-thing-settings="here"] [data-instructions-text]`));
+			await b.settled(`[data-things-thing-settings]`);
+			await shot(b, "53-context-own");
+			assert.equal(await b.evaluate(shown(`[data-transcript-session="${tea.session}"]`)), true);
+			await b.click("[data-instructions-text]");
+			await b.type("[data-instructions-editor]", " Two lines at most.");
+			await b.wait(`document.querySelector("[data-instructions-saving]")?.dataset.instructionsSaving === "saved"`);
+			await shot(b, "54-context-editor");
+			const texts = await instructionsAt(world, world.owner, tea.place);
+			assert.match(texts.Instructions!, /Two lines at most\./);
+		},
+	);
+
+	it("says what instructions are for while there are none, and adds them beside the chat", BROWSER, async () => {
+		const world = await opened(DESKTOP, "dark");
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}/-/~context?app=pi.coding.app`);
+		await b.wait(shown("[data-coordinator-no-instructions]"));
+		await b.wait(shown(`[data-coordinator-add="instructions"]`));
+		await b.settled("[data-coordinator-context]");
+		await shot(b, "55-context-empty-dark");
+		await b.click(`[data-coordinator-add="instructions"]`);
+		await b.wait(shown("[data-instructions-make]"));
+		await b.type("[data-instructions-make]", "Good tea.");
+		await b.settled("[data-instructions-make]");
+		await shot(b, "56-context-add-dark");
+		await b.evaluate(
+			`[...document.querySelectorAll("[data-things-add-thing] button")].find((button) => button.textContent === "Make").click()`,
+		);
+		await b.wait(shown(`[data-coordinator-screen] [data-things-thing-settings="here"]`));
+		await b.click("[data-coordinator-back]");
+		await b.wait(shown("[data-coordinator-instructions]"));
+	});
+
+	it("puts a proposed change to people in the chat, and writes it only when approved", BROWSER, async () => {
+		const world = await opened(DESKTOP);
+		const { tea } = await proposed(world);
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.wait(shown("[data-coordinator-approve]"));
+		await b.wait(`!document.querySelector("[data-coordinator-approve]").disabled`);
+		await b.settled("[data-coordinator-change]");
+		await shot(b, "61-proposal");
+		// It waits in the chat, not in a thread.
+		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-waiting]") === null`), true);
+		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-row-waits]") === null`), true);
+		await b.click("[data-coordinator-approve]");
+		await saidIn(world, tea.session, (text) => text.includes("approved the change"), "the outcome");
+		assert.match((await instructionsAt(world, world.owner, tea.place)).Style!, /British English/);
+		await b.wait(`document.querySelector("[data-coordinator-approve]") === null`);
+		await b.settled("[data-coordinator-change]");
+		await shot(b, "62-proposal-approved");
+		await say(world, tea.session, "And sign each note");
+		await b.wait(`document.querySelector("[data-coordinator-decline]")?.disabled === false`);
+		await b.settled("[data-coordinator-decline]");
+		await shot(b, "63-proposal-new");
+		await b.click("[data-coordinator-decline]");
+		await saidIn(world, tea.session, (text) => text.includes("declined the proposed change"), "the outcome");
+		assert.deepEqual(Object.keys(await instructionsAt(world, world.owner, tea.place)), ["Style"]);
+	});
+
+	it("has a proposed change declined once its instructions changed, on a phone too", BROWSER, async () => {
+		const world = await opened(PHONE, "dark");
+		const { tea, style } = await proposed(world);
+		const b = page.browser;
+		await page.open(`/at/w/${tea.place}`);
+		await b.wait(`document.querySelector("[data-coordinator-approve]")?.disabled === false`);
+		await b.settled("[data-coordinator-change]");
+		await shot(b, "64-phone-proposal-dark");
+		await holding(world, world.owner, InstructionsKind, tea.place, style, (ref, ctx) =>
+			withTicks(ref, "edit")!.set({ text: "Rhyme." }, ctx),
+		);
+		await b.wait(`document.querySelector("[data-coordinator-approve]").disabled`);
+		await b.wait(`document.body.textContent.includes("were changed since")`);
+		await b.settled("[data-coordinator-change]");
+		await shot(b, "65-phone-proposal-stale-dark");
+		await b.click(`[data-coordinator-tab="context"]`);
+		await b.wait(shown("[data-coordinator-instructions]"));
+		await b.settled("[data-coordinator-context]");
+		await shot(b, "66-phone-context-dark");
+		await b.click("[data-coordinator-instructions]");
+		await b.wait(shown(`[data-things-thing-settings="here"] [data-instructions-text]`));
+		await b.settled(`[data-things-thing-settings]`);
+		await shot(b, "67-phone-instructions-dark");
+	});
+
 	const map = process.env.MAP_PLUGIN;
 	const withMap = { ...BROWSER, skip: BROWSER.skip || (map === undefined ? "no MAP_PLUGIN" : false) };
 	it("sets a coordinator up on the Map where that is installed, Back returning to the chat", withMap, async () => {
@@ -335,17 +494,18 @@ describe("the view", () => {
 		}
 	});
 
-	it("shows a coordinator that stands in another one its own chat and goal", BROWSER, async () => {
+	it("shows a coordinator that stands in another one its own chat and instructions", BROWSER, async () => {
 		const world = await opened(DESKTOP);
-		const outer = await coordinatorAnswering(world, ["Hi."], { goal: "The outer goal" });
-		const inner = await coordinatorAnswering(world, ["Hi."], { in: outer.place, goal: "The inner goal" });
+		const outer = await coordinatorAnswering(world, ["Hi."], { instructions: "Outer." });
+		const inner = await coordinatorAnswering(world, ["Hi."], { in: outer.place, instructions: "Inner." });
 		assert.notEqual(inner.coordinator, outer.coordinator);
 		const b = page.browser;
 		await page.open(`/at/w/${inner.place}`);
 		await b.wait(shown(`[data-coordinator-screen] [data-transcript-session="${inner.session}"]`));
-		const text = await b.text("[data-coordinator-screen]");
-		assert.match(text, /The inner goal/);
-		assert.doesNotMatch(text, /The outer goal/);
+		await b.click(`[data-coordinator-tab="context"]`);
+		await b.wait(shown("[data-coordinator-above-fold]"));
+		assert.equal(await b.evaluate(`document.querySelectorAll("[data-coordinator-instructions]").length`), 1);
+		assert.match(await b.text("[data-coordinator-above-fold]"), /^1 more from Tea/);
 	});
 
 	it("shows a Viewer how things stand, and nothing they can't do", BROWSER, async () => {
@@ -368,7 +528,20 @@ describe("the view", () => {
 		await b.wait(shown(`[data-coordinator-thread-row="${black}"] [data-coordinator-state="waitsForAnswer"]`));
 		await b.wait(shown(`[data-transcript-session="${tea.session}"]`));
 		await shot(b, "32-viewer");
-		for (const act of ["new", "row-resolve", "request", "waiting", "goal-link"])
+		await b.click(`[data-coordinator-tab="context"]`);
+		await b.wait(shown("[data-coordinator-instructions]"));
+		assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-add]") === null`), true);
+		await b.settled("[data-coordinator-context]");
+		await shot(b, "33-viewer-context");
+		await b.click("[data-coordinator-instructions]");
+		await b.wait(shown(`[data-things-thing-settings] [data-instructions-text]`));
+		await b.click("[data-instructions-text]");
+		await b.wait(`document.body.textContent.includes("Short brewing notes")`);
+		assert.equal(await b.evaluate(`document.querySelector("[data-instructions-editor]") === null`), true);
+		await b.back();
+		await b.click("[data-coordinator-back]");
+		await b.click(`[data-coordinator-tab="threads"]`);
+		for (const act of ["new", "row-resolve", "request", "waiting"])
 			assert.equal(await b.evaluate(`document.querySelector("[data-coordinator-${act}]") === null`), true, act);
 	});
 
@@ -380,7 +553,7 @@ describe("the view", () => {
 				// Everything is there before the page signs in as the guest.
 				as: async (server) => {
 					const world = await worldOf(server);
-					const tea = await coordinatorAnswering(world, ["Hi."], { goal: "A secret goal" });
+					const tea = await coordinatorAnswering(world, ["Hi."], { instructions: "Good tea." });
 					const model = await modelAnswering(world, ["Hello."]);
 					const thread = await newSession(world, tea.place, "Green tea", { model });
 					await newSession(world, tea.place, "Black tea");
@@ -398,7 +571,7 @@ describe("the view", () => {
 		await b.settled("[data-composer]");
 		await shot(b, "31-guest");
 		const text = await b.text("body");
-		assert.doesNotMatch(text, /Black tea|secret goal/);
+		assert.doesNotMatch(text, /Black tea/);
 		// The rest of the workspace is Roam's to refuse.
 		await page.open(`/at/w/${tea.place}`);
 		await b.wait(shown("[data-things-not-available]"));

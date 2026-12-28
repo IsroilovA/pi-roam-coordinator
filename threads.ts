@@ -43,7 +43,7 @@ const SETTLE_MS = 3_000;
 const SETTLE_STEP_MS = 250;
 
 /** Runs `act` as the server for the coordinator's own session, in its workspace; refused for any other caller. */
-function asCoordinator<T>(
+export function asCoordinator<T>(
 	acting: Acting,
 	act: (own: Own, root: Ctx<PiRoamPrincipal>) => Promise<T>,
 	ctx: Ctx<PiRoamPrincipal>,

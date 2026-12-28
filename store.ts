@@ -1,6 +1,6 @@
-// The coordinator's store on the server (`CoordinatorStore`): one row per Coordinator (its place, goal and
-// session), one per thread it knows something of beyond the session itself (what the list shows, how far its history was
-// taken), and one per report not delivered yet. Taking runs from a history and keeping their reports is one
+// The coordinator's store on the server (`CoordinatorStore`): one row per Coordinator (its place and session), one per
+// thread it knows something of beyond the session itself (what the list shows, how far its history was taken), one per
+// report not delivered yet, and one per change of the instructions it asked people for (`proposals.ts`). Taking runs from a history and keeping their reports is one
 // transaction, so each run becomes one report. Server code of this plugin only: it checks no caller.
 
 import {
@@ -23,6 +23,7 @@ import {
 	type PiRoamPrincipal,
 	queries,
 	query,
+	type RequestId,
 	SessionId,
 	type Static,
 	str,
@@ -37,7 +38,6 @@ import { Question } from "./run.ts";
 export const StoredCoordinator = obj({
 	coordinator: CoordinatorId,
 	place: WorkspaceId,
-	goal: str(),
 	session: str(),
 	/** Set before its session is made: a make that stopped before recording it finds that session again. */
 	making: bool(),
@@ -98,6 +98,15 @@ const StoredReport = obj({
 /** A report not delivered yet (see `StoredReport`). */
 export type StoredReport = Static<typeof StoredReport>;
 
+/**
+ * A change of the instructions the coordinator asked for, until it knows what came of it: its request, and `news`, what
+ * the coordinator hears, once that is settled and carried out (`""` until then).
+ */
+const StoredProposal = obj({ coordinator: CoordinatorId, request: str<RequestId>(), news: str() });
+
+/** A change of the instructions asked for (see `StoredProposal`). */
+export type StoredProposal = Static<typeof StoredProposal>;
+
 /** What a thread's row may change to. */
 const THREAD_CHANGES = {
 	line: opt(str()),
@@ -126,12 +135,13 @@ export const CoordinatorStore = coordinatorPlugin.local("store", {
 		whole: queries(StoredThread, { one: obj(OfThread) }),
 		/** A Coordinator's undelivered reports, in the order things happened. */
 		reports: queries(StoredReport, { ofCoordinator: One }),
-		put: method(obj({ coordinator: CoordinatorId, place: WorkspaceId, goal: str() }), nul()),
+		/** `all`: of every Coordinator, for following them. */
+		proposals: queries(StoredProposal, { ofCoordinator: One, all: obj({}) }),
+		put: method(obj({ coordinator: CoordinatorId, place: WorkspaceId }), nul()),
 		/** Changes the fields given of a Coordinator. */
 		set: method(
 			obj({
 				coordinator: CoordinatorId,
-				goal: opt(str()),
 				session: opt(str()),
 				making: opt(bool()),
 				refusedAt: opt(EpochMs),
@@ -153,6 +163,12 @@ export const CoordinatorStore = coordinatorPlugin.local("store", {
 		),
 		/** A report reached the coordinator. */
 		delivered: method(obj({ ...OfThread, run: int() }), nul()),
+		/** The coordinator asked for a change of the instructions; one recorded again stays as it is. */
+		proposed: method(obj({ coordinator: CoordinatorId, request: str<RequestId>() }), nul()),
+		/** What came of it, as the coordinator will hear it. */
+		settled: method(StoredProposal, nul()),
+		/** The coordinator knows, or needn't. */
+		dropProposal: method(obj({ coordinator: CoordinatorId, request: str<RequestId>() }), nul()),
 		/** Drops what is kept of a session removed for good, as a thread and as a coordinator's own. */
 		forget: method(obj({ session: SessionId }), nul()),
 		clear: method(One, nul()),
@@ -184,7 +200,10 @@ export const CoordinatorsV2 = evolveTable(CoordinatorsV1, (table) =>
 );
 
 /** Version 3: how many threads work at once is one of the Coordinator settings (`SettingsKind`). */
-const Coordinators = evolveTable(CoordinatorsV2, (table) => table.drop("limit"));
+export const CoordinatorsV3 = evolveTable(CoordinatorsV2, (table) => table.drop("limit"));
+
+/** Version 4: what the work is for is Pi's Instructions of the workspace. */
+const Coordinators = evolveTable(CoordinatorsV3, (table) => table.drop("goal"));
 
 /** One row per thread; the key finds a Coordinator's, `by_session` a session's wherever it was a thread. */
 export const ThreadsV1 = coordinatorPlugin.table("notes", {
@@ -230,6 +249,14 @@ const Reports = evolveTable(ReportsV1, (table) =>
 	table.add("at", int<EpochMs>({ default: NO_TIME })).index("by_at", ["coordinator", "at", "session", "run"]),
 );
 
+/** One row per change of the instructions asked for whose end the coordinator doesn't know yet. */
+const Proposals = coordinatorPlugin.table("proposals", {
+	version: 1,
+	columns: { coordinator: CoordinatorId, request: str<RequestId>(), news: str() },
+	key: ["coordinator", "request"],
+	indexes: {},
+});
+
 type CoordinatorRow = Readonly<StoredCoordinator>;
 
 /** Serves `CoordinatorStore` on `host`. */
@@ -238,6 +265,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 		const coordinators = self.table(Coordinators);
 		const threads = self.table(Threads);
 		const reports = self.table(Reports);
+		const proposals = self.table(Proposals);
 		/** The thread's row for a change, a new one where there is none; refused once its Coordinator is gone. */
 		const threadRow = async (tx: Tx, { coordinator, session }: Of) => {
 			if ((await tx.get(coordinators, { coordinator })) === undefined)
@@ -249,7 +277,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				coordinators,
 				{
 					map: (row): CoordinatorRow => row,
-					reads: ["coordinator", "place", "goal", "session", "making", "refusedAt"],
+					reads: ["coordinator", "place", "session", "making", "refusedAt"],
 				},
 				{
 					// The key.
@@ -304,12 +332,24 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 							.orderBy((row) => row.run),
 				},
 			),
-			put: ({ coordinator, place, goal }, ctx) =>
+			proposals: self.queries(
+				proposals,
+				{ map: (row) => row, reads: ["coordinator", "request", "news"] },
+				{
+					// The key.
+					ofCoordinator: ({ coordinator }: { coordinator: CoordinatorId }) =>
+						query(Proposals)
+							.where((row) => eq(row.coordinator, coordinator))
+							.orderBy((row) => row.request),
+					// The key.
+					all: (_args: Record<never, never>) => query(Proposals).orderBy((row) => row.coordinator),
+				},
+			),
+			put: ({ coordinator, place }, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(coordinators, {
 						coordinator,
 						place,
-						goal,
 						session: "",
 						making: false,
 						refusedAt: NO_TIME,
@@ -345,6 +385,22 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.delete(reports, key);
 					return null;
 				}, ctx),
+			proposed: (key, ctx) =>
+				self.tx(async (tx) => {
+					if ((await tx.get(proposals, key)) === undefined) tx.put(proposals, { ...key, news: "" });
+					return null;
+				}, ctx),
+			settled: ({ news, ...key }, ctx) =>
+				self.tx(async (tx) => {
+					// Gone with its Coordinator meanwhile: nobody is left to hear it.
+					if ((await tx.get(proposals, key)) !== undefined) tx.update(proposals, key, { news });
+					return null;
+				}, ctx),
+			dropProposal: (key, ctx) =>
+				self.tx(async (tx) => {
+					tx.delete(proposals, key);
+					return null;
+				}, ctx),
 			forget: ({ session }, ctx) =>
 				self.tx(async (tx) => {
 					// Each by its index `by_session`.
@@ -355,6 +411,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 			clear: ({ coordinator }, ctx) =>
 				self.tx(async (tx) => {
+					tx.deleteWhere(proposals, (row) => eq(row.coordinator, coordinator));
 					tx.deleteWhere(reports, (row) => eq(row.coordinator, coordinator));
 					tx.deleteWhere(threads, (row) => eq(row.coordinator, coordinator));
 					tx.delete(coordinators, { coordinator });

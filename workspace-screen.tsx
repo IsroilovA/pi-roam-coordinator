@@ -1,5 +1,5 @@
 // A coordinated workspace's own view, drawn where the reader is: in Coding, beside its sidebar. Where there is room, the
-// chat with its coordinator under the workspace's name and goal, and beside it the panel (`panel.tsx`): Threads and
+// chat with its coordinator under the workspace's name, and beside it the panel (`panel.tsx`): Threads and
 // Context, or what they open. Where there isn't (a phone, a small window), Chat, Threads and Context are three tabs, and
 // what one opens fills the screen.
 
@@ -22,7 +22,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web";
 import { useCallback } from "react";
 import { OpensBeside } from "./beside.tsx";
-import { type CoordinatorId, CoordinatorKind } from "./contract.ts";
+import { CoordinatorKind } from "./contract.ts";
 import styles from "./coordinator.module.css";
 import { useDivided } from "./divider.tsx";
 import { HoldState } from "./hold-state.tsx";
@@ -49,15 +49,7 @@ export function WorkspaceScreen({ workspace, held, route }: WorkspaceViewProps<t
 	if (things.kind !== "ready") return <HoldState hold={things} />;
 	if (coordinator === undefined) return null;
 	if (hold.kind !== "ready") return <HoldState hold={hold} />;
-	return (
-		<Ready
-			coordinator={coordinator}
-			held={hold.held}
-			name={held.data.info.name}
-			route={route}
-			workspace={workspace}
-		/>
-	);
+	return <Ready held={hold.held} name={held.data.info.name} route={route} workspace={workspace} />;
 }
 
 /** The view once its Coordinator is held. */
@@ -66,18 +58,16 @@ function Ready({
 	name,
 	route,
 	held,
-	coordinator,
 }: {
 	readonly workspace: WorkspaceId;
 	readonly name: string;
 	readonly route: Route;
 	readonly held: CoordinatorHeld;
-	readonly coordinator: CoordinatorId;
 }) {
 	const [screen, both] = useRoom();
 	const divided = useDivided();
 	const threads = useThreads(workspace, held);
-	const { goal, session } = held.data;
+	const { session } = held.data;
 	const shown = route.value;
 	const list = shown.kind === "chat" || shown.kind === "threads" || shown.kind === "context";
 	const panel = <Panel both={both === true} held={held} route={route} threads={threads} workspace={workspace} />;
@@ -94,7 +84,7 @@ function Ready({
 				{both === undefined ? null : both ? (
 					<>
 						<div className={styles.main}>
-							<Head coordinator={coordinator} goal={goal ?? ""} held={held} name={name} workspace={workspace} />
+							<Head name={name} workspace={workspace} />
 							{chat}
 						</div>
 						{divided.line}
@@ -144,41 +134,14 @@ function Chat({ held, fresh }: { readonly held: CoordinatorHeld; readonly fresh:
 const NO_PIECE: readonly string[] = [];
 const noPiece = () => {};
 
-/** The chat's head: the workspace's name, its goal, Share and Set up. */
-function Head({
-	workspace,
-	name,
-	goal,
-	held,
-	coordinator,
-}: {
-	readonly workspace: WorkspaceId;
-	readonly name: string;
-	readonly goal: string;
-	readonly held: CoordinatorHeld;
-	readonly coordinator: CoordinatorId;
-}) {
+/** The chat's head: the workspace's name, Share and Set up. */
+function Head({ workspace, name }: { readonly workspace: WorkspaceId; readonly name: string }) {
 	const { t } = useMessages(messages);
-	const links = useLinks();
 	const sheet = useSheet();
 	const setUp = useSetUp(workspace);
 	return (
 		<div className={styles.head} data-coordinator-title="">
 			<h2 className={styles.title}>{name}</h2>
-			{held.can.configure !== undefined ? (
-				<a
-					className={styles.goal}
-					data-coordinator-goal-link=""
-					href={links.href({ kind: "thing", workspace, thing: coordinator }, { kind: "settings" })}
-					title={goal === "" ? undefined : goal}
-				>
-					{goal === "" ? t("goalAdd") : goal}
-				</a>
-			) : (
-				<span className={styles.goal} title={goal}>
-					{goal}
-				</span>
-			)}
 			<IconButton
 				aria-label={t("share")}
 				data-coordinator-share=""

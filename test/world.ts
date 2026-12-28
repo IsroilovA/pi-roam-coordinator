@@ -31,6 +31,7 @@ import {
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
+import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import { makeWorkspace, OneThing, ServerRuntime, Things } from "@earendil-works/pi-roam/v1/server";
 import {
 	AgentConversation,
@@ -176,7 +177,7 @@ export async function coordinatorAnswering(
 		...input
 	}: {
 		readonly in?: WorkspaceId;
-		readonly goal?: string;
+		readonly instructions?: string;
 		readonly private?: boolean;
 		readonly location?: LocationChoiceInput;
 	} = {},
@@ -408,4 +409,26 @@ export function moving<T>(
 
 async function movable(workspace: WorkspaceId, ctx: Ctx<PiRoamPrincipal>) {
 	return withTicks(await ctx.get(Workspace, { workspace }), "move")!;
+}
+
+/** The texts of the instructions living at `place` as `who` reads them, by name, once `test` holds of them. */
+export function instructionsAt(
+	world: World,
+	who: PagePerson,
+	place: WorkspaceId,
+	test: (texts: Readonly<Record<string, string>>) => boolean = () => true,
+): Promise<Readonly<Record<string, string>>> {
+	return as(world, who, async (ctx) => {
+		const things = await ctx.get(ThingsList, { workspace: place, kind: InstructionsKind.name, from: "here" });
+		for (;;) {
+			const { rows } = await until(things.list, () => true, within("the instructions", ctx));
+			const texts: Record<string, string> = {};
+			for (const row of rows) {
+				const at = { workspace: place, thing: idOf(InstructionsKind, row)! };
+				texts[row.name] = withTicks(await ctx.get(InstructionsKind.contract, at), "read")!.text.value;
+			}
+			if (test(texts)) return texts;
+			await sleep(50, ctx);
+		}
+	});
 }

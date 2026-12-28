@@ -1,5 +1,6 @@
 // The coordinator plugin on a session's worker: a part on the Coordinator of the workspace the session is in (the nearest
-// one held, living right above the session). It gives the coordinator's own session the thread tools (`tools.ts`), any
+// one held, living right above the session). It gives the coordinator's own session the thread tools (`tools.ts`) and the
+// one proposing a change of the instructions (`propose-tool.ts`), any
 // other session there the tool noting where it stands, each its prompt section (`prompts.ts`), and tells the server
 // when a run of the main conversation ended; as it reads it off the conversation (`run-end.ts`).
 //
@@ -23,7 +24,8 @@ import {
 } from "@earendil-works/pi-roam/v1/worker/harness";
 import { COORDINATOR_SWITCHES, CoordinatedWorkspace, CoordinatorKind, CoordinatorToolsKind } from "./contract.ts";
 import { makeTool } from "./make-tool.ts";
-import { coordinatorText, privateText, threadText } from "./prompts.ts";
+import { COORDINATOR_TEXT, PRIVATE_TEXT, THREAD_TEXT } from "./prompts.ts";
+import { proposeTool } from "./propose-tool.ts";
 import { runEnded } from "./run-end.ts";
 import { serveThreadMessages } from "./thread-messages.ts";
 import { coordinatorTools, noteTool } from "./tools.ts";
@@ -104,8 +106,10 @@ function partOf(held: HeldCoordinator, objects: SessionObjects, asked: Hook, end
 		case "coordinator":
 			return {
 				again,
-				description: "The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve.",
-				tools: coordinatorTools(held.thing),
+				description:
+					"The workspace's threads: start one for a piece of work, tell it more, look, stop, resolve; and a change of " +
+					"its instructions, proposed to people.",
+				tools: [...coordinatorTools(held.thing), proposeTool(held.thing)],
 				prompt: [sectionOf(held, objects)],
 				hooks: [ending],
 			};
@@ -139,16 +143,15 @@ function sectionOf(held: HeldCoordinator, objects: SessionObjects): PromptSectio
 		render: ({ conversationId }) => {
 			const read = withTicks(held.ref, "read");
 			if (read === undefined || !isMain(conversationId, objects)) return undefined;
-			const goal = read.goal.value ?? "";
 			switch (roleOf(held, objects)) {
 				case "none":
 					return undefined;
 				case "private":
-					return privateText({ goal });
+					return PRIVATE_TEXT;
 				case "coordinator":
-					return coordinatorText({ goal });
+					return COORDINATOR_TEXT;
 				case "thread":
-					return threadText({ goal });
+					return THREAD_TEXT;
 			}
 		},
 	};

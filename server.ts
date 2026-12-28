@@ -2,9 +2,20 @@
 // and session defaults), the Coordinator (its session made right after it), the settings a place may
 // override and the list of what a workspace and its threads made.
 
-import { defineFacet, forbidden, type SessionId, Workspace } from "@earendil-works/pi-roam/v1";
+import {
+	type Caller,
+	type Ctx,
+	defineFacet,
+	forbidden,
+	mayMake,
+	type PiRoamPrincipal,
+	type SessionId,
+	Workspace,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
 import { type MachineId, ThisDevice } from "@earendil-works/pi-roam/v1/environments";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
+import { InstructionsKind } from "@earendil-works/pi-roam/v1/prompt";
 import {
 	callerKey,
 	callerOf,
@@ -12,6 +23,7 @@ import {
 	OneThing,
 	type Requirement,
 	ServerRuntime,
+	serveRequestTypes,
 	serveSelections,
 	Things,
 	thingServer,
@@ -43,10 +55,12 @@ import { messages } from "./messages.ts";
 import { keepOwnSession, ownSessionRemoved } from "./own-session.ts";
 import { serveSettings } from "./place-settings.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { InstructionsProposal } from "./proposal.ts";
+import { proposal, serveProposals } from "./proposals.ts";
 import { ended, serveReports } from "./reports.ts";
 import type { Known } from "./standing.ts";
 import { CoordinatorStore, serveStore } from "./store.ts";
-import { answers, look, note, read, resolve, start, stop, tell } from "./threads.ts";
+import { answers, asCoordinator, look, note, read, resolve, start, stop, tell } from "./threads.ts";
 import { Turns } from "./turns.ts";
 
 /** Which of the agents' tools are switched off, per thing. */
@@ -55,6 +69,25 @@ const CoordinatorSwitches = coordinatorPlugin.thingValue(
 	"switches",
 	switchesValue(COORDINATOR_SWITCHES),
 );
+
+/** Refuses agents that may not make instructions at `place`, as Pi's own make there would. */
+async function mayInstruct(
+	place: WorkspaceId,
+	{ session }: Extract<Caller, { kind: "agent" }>,
+	root: Ctx<PiRoamPrincipal>,
+) {
+	const caller = callerKey({ kind: "worker", session });
+	const given = await (await root.get(Things, {})).answerOf(
+		{ workspace: place, thing: place, callerKey: caller },
+		root,
+	);
+	if (!mayMake(given?.makes ?? [], InstructionsKind))
+		throw forbidden(
+			"coordinator: making instructions needs Admin there (agents). Leave `instructions` out, and ask a person to add " +
+				"them in the coordinator's Context.",
+			{ message: messages.message("instructionsNeedAdmin") },
+		);
+}
 
 /** The most threads a list shows notes on: its live ones, the newest. */
 const NOTES_MAX = 5_000;
@@ -65,6 +98,8 @@ export default defineFacet((host, self) => {
 	serveSelections(host, [Results]);
 	self.contribute(SessionRemoved, ownSessionRemoved(turns));
 	serveReports(host, turns);
+	serveRequestTypes(self, [InstructionsProposal]);
+	serveProposals(host, turns);
 	serveSettings(host);
 	serveToolSwitches(host, CoordinatorToolsKind, COORDINATOR_SWITCHES, CoordinatorSwitches);
 
@@ -93,6 +128,10 @@ export default defineFacet((host, self) => {
 			}
 			if (location === null && (await ctx.get(OneThing, { kind: ThisDevice.name })).thing.value === "")
 				throw forbidden("coordinator: no machine to work on", { message: messages.message("noMachine") });
+			const instructions = input.instructions?.trim() ?? "";
+			// A workspace's agents write none for its agents below Admin, also not as they make it.
+			if (instructions !== "" && caller.kind === "agent")
+				requires.push({ kind: "check", check: (root) => mayInstruct(parent, caller, root) });
 			// Shared: everyone in the workspace sees its sessions; one person's own can still be made Private.
 			const defaults: SessionDefaults = { model: above.model, location, shared: true, opensWith: above.opensWith };
 			return {
@@ -100,7 +139,10 @@ export default defineFacet((host, self) => {
 				requires,
 				things: [
 					{ kind: SessionDefaultsKind, name: "Session defaults", input: { defaults }, fixed: true },
-					{ kind: CoordinatorKind, name: "Goal", input: { goal: input.goal ?? "" }, fixed: true },
+					{ kind: CoordinatorKind, name: "Threads", input: {}, fixed: true },
+					...(instructions === ""
+						? []
+						: [{ kind: InstructionsKind, name: "Instructions", input: { text: instructions }, fixed: false }]),
 				],
 			};
 		},
@@ -133,7 +175,6 @@ export default defineFacet((host, self) => {
 				return row;
 			};
 			return {
-				goal: () => self.derive([theRow()], ([own]) => own?.goal ?? null),
 				// Cast: `""` until made, else the id the store was given.
 				session: () => self.derive([theRow()], ([own]) => (own?.session || null) as SessionId | null),
 				threads: () => {
@@ -157,7 +198,6 @@ export default defineFacet((host, self) => {
 						};
 					});
 				},
-				setGoal: ({ goal }, ctx) => store.set({ coordinator, goal }, ctx),
 				setResolved: (args, ctx) => resolve(acting, args, ctx),
 				start: (args, ctx) => start(acting, args, ctx),
 				tell: (args, ctx) => tell(acting, args, ctx),
@@ -168,15 +208,15 @@ export default defineFacet((host, self) => {
 					read(acting, thread, (messages, root) => messages.since(from, root), ctx),
 				message: ({ thread, ...from }, ctx) =>
 					read(acting, thread, (messages, root) => messages.text(from, root), ctx),
+				proposal: (args, ctx) => asCoordinator(acting, ({ place }, root) => proposal(args, place, root), ctx),
+				proposed: ({ request }, ctx) =>
+					asCoordinator(acting, (_own, root) => store.proposed({ coordinator, request }, root), ctx),
 				note: ({ line }, ctx) => note(acting, line, ctx),
 				ended: async (run) => (caller.kind === "agent" ? ended(host(), known, caller.session, run) : null),
 			};
 		},
-		making: async ({ thing: coordinator, workspace, input }, ctx) => {
-			await (await ctx.get(CoordinatorStore, {})).put(
-				{ coordinator, place: workspace, goal: input.goal ?? "" },
-				ctx,
-			);
+		making: async ({ thing: coordinator, workspace }, ctx) => {
+			await (await ctx.get(CoordinatorStore, {})).put({ coordinator, place: workspace }, ctx);
 		},
 		/** Its session, made once: safe to repeat after a stop between the make and its record. */
 		made: async ({ thing: coordinator }, ctx) =>

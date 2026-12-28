@@ -89,7 +89,7 @@
 }
 
 .title {
-	flex: 0 1 auto;
+	flex: 1;
 	min-inline-size: 0;
 	margin: 0;
 	overflow: hidden;
@@ -97,22 +97,6 @@
 	font-weight: 600;
 	text-overflow: ellipsis;
 	white-space: nowrap;
-}
-
-/* The goal gives way first. */
-.goal {
-	flex: 1 1000 0;
-	min-inline-size: 0;
-	overflow: hidden;
-	color: var(--semantic-color-text-secondary);
-	font: var(--semantic-typography-ui-secondary);
-	text-decoration: none;
-	text-overflow: ellipsis;
-	white-space: nowrap;
-}
-
-a.goal:hover {
-	color: var(--semantic-color-text-primary);
 }
 
 .first {
@@ -219,6 +203,23 @@ a.goal:hover {
 	font-weight: 600;
 }
 
+/* A part's name with its Add at the end. */
+.partHead {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--semantic-dimension-space-gap-small);
+	min-block-size: var(--semantic-dimension-size-large);
+}
+
+/* What a part is for, where it has nothing to show or a word is due. */
+.use {
+	margin: 0;
+	padding: var(--semantic-dimension-space-padding-xx-small) var(--semantic-dimension-space-padding-small);
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+}
+
 .count {
 	color: var(--semantic-color-text-secondary);
 	font-weight: 400;
@@ -236,6 +237,26 @@ a.goal:hover {
 	cursor: pointer;
 }
 
+/* The way to what comes from above, quieter than what is this workspace's own. */
+.above {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-x-small);
+	padding: var(--semantic-dimension-space-padding-x-small) var(--semantic-dimension-space-padding-small);
+	border: 0;
+	border-radius: var(--semantic-dimension-radius-medium);
+	background: none;
+	color: var(--semantic-color-text-secondary);
+	font: var(--semantic-typography-ui-secondary);
+	text-align: start;
+	cursor: pointer;
+}
+
+.above:hover {
+	color: var(--semantic-color-text-primary);
+}
+
+.above svg,
 .fold svg {
 	inline-size: var(--semantic-dimension-size-icon-small);
 	block-size: var(--semantic-dimension-size-icon-small);
@@ -269,6 +290,7 @@ a.goal:hover {
 }
 
 .row:focus-visible,
+.above:focus-visible,
 .fold:focus-visible {
 	outline: var(--semantic-dimension-border-width-focus-halo) solid var(--semantic-color-focus-halo);
 	outline-offset: 0;
@@ -463,23 +485,48 @@ a.goal:hover {
 	white-space: nowrap;
 }
 
-.add {
-	display: flex;
-	justify-content: center;
-}
-
-.make,
-.goalField {
+.make {
 	display: flex;
 	flex-direction: column;
 	gap: var(--semantic-dimension-space-gap-medium);
 }
 
-.goalField {
-	align-items: stretch;
-	gap: var(--semantic-dimension-space-gap-small);
+/* A proposed text, in the card at most a part of the screen; the full form shows all of it. */
+.change {
+	padding: var(--semantic-dimension-space-padding-small);
+	border: var(--semantic-dimension-border-width-default) solid var(--semantic-color-border-secondary);
+	border-radius: var(--semantic-dimension-radius-medium);
+	font: var(--semantic-typography-ui-primary);
 }
 
-.goalField > button {
-	align-self: flex-end;
+.change[data-compact] {
+	max-block-size: 20rem;
+	overflow: auto;
+}
+
+.changeLine {
+	display: block;
+	margin: 0;
+	padding-inline: var(--semantic-dimension-space-padding-xx-small);
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+ins.changeLine {
+	background: var(--semantic-color-background-fill-secondary-positive);
+	color: var(--semantic-color-text-on-secondary-fill-positive);
+	text-decoration: none;
+}
+
+ins.changeLine::before {
+	content: "+ ";
+}
+
+del.changeLine::before {
+	content: "\2212  ";
+}
+
+del.changeLine {
+	background: var(--semantic-color-background-fill-secondary-negative);
+	color: var(--semantic-color-text-on-secondary-fill-negative);
 }

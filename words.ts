@@ -3,6 +3,7 @@
 
 import { type EpochMs, epochOf } from "@earendil-works/pi-roam/v1";
 import { LINE_MAX, type Made, type Outcome, type Worktree } from "./contract.ts";
+import type { Refused } from "./proposals.ts";
 import type { Question, Said } from "./run.ts";
 import { toolName } from "./tool-names.ts";
 
@@ -191,4 +192,39 @@ export function roomText(quiet: readonly Quiet[]): string {
 	);
 	const first = why.length === 0 ? "" : `${why.join(", ")}. `;
 	return `${first}There is room for another thread now: start or tell what you were refused before, right away.`;
+}
+
+/** How a change of the instructions the coordinator asked for ended; `name` the instructions', `by` who answered. */
+export type ProposalEnd =
+	| { readonly kind: "written"; readonly by: string | undefined; readonly name: string }
+	| { readonly kind: "declined"; readonly by: string | undefined; readonly why: string | undefined }
+	| { readonly kind: "expired" }
+	| { readonly kind: "refused"; readonly why: Refused; readonly by?: string | undefined; readonly name?: string };
+
+const NOT_WRITTEN: Readonly<Record<Refused, string>> = {
+	right: "whoever approved it may not change them here",
+	changed: "they were changed after it was proposed, and stay as they are",
+	gone: "they aren't here any more",
+};
+
+/**
+ * What the coordinator reads when a change of the instructions it proposed was answered. People read it in the chat too:
+ * it says whether an approved change was written, which the card doesn't.
+ */
+export function proposalText(end: ProposalEnd): string {
+	if (end.kind === "expired")
+		return "Nobody answered the proposed change of the instructions in time: nothing changed.";
+	const who = end.by ?? "A person";
+	switch (end.kind) {
+		case "written":
+			return `${who} approved the change of the instructions "${end.name}": it is written, and every thread here reads it.`;
+		case "declined": {
+			const why = end.why === undefined || end.why.trim() === "" ? "" : ` They say: ${end.why.trim()}`;
+			return `${who} declined the proposed change of the instructions: nothing changed.${why}`;
+		}
+		case "refused": {
+			const which = end.name === undefined ? "" : ` "${end.name}"`;
+			return `${who} approved the change of the instructions${which}, but it was not written: ${NOT_WRITTEN[end.why]}.`;
+		}
+	}
 }

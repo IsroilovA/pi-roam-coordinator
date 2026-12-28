@@ -129,12 +129,13 @@ function argsIn(details: unknown, toolCall: string): string | undefined {
 
 /**
  * A question's words with its choices from the arguments `args` of the call that asked it; of arguments the history
- * cut, as much of the question as there is.
+ * cut, as much of the question as there is, and nothing of a call that asked for something else (Admin, a sign-in).
  */
 function questionOf(args: string): Pick<Question, "text" | "cut"> {
 	try {
-		// Cast: checked by the ask tool before the call was made.
-		const { question, choices } = JSON.parse(args) as { readonly question: string; readonly choices?: string[] };
+		// Cast: checked by the ask tool before the call was made; other tools that ask people have no question.
+		const { question, choices } = JSON.parse(args) as { readonly question?: string; readonly choices?: string[] };
+		if (question === undefined) return UNKNOWN_WORDS;
 		return { text: choices === undefined ? question : `${question} [${choices.join(" / ")}]`, cut: false };
 	} catch {
 		const start = /"question":"((?:[^"\\]|\\.)*)/.exec(args)?.[1] ?? "";

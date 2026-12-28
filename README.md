@@ -35,7 +35,8 @@ places.
 - **Threads** is the list, by what each needs from you: waiting for you (it asks you something, or it failed), working,
   new for you, idle, and resolved (marked so by you or the coordinator, or quiet for a week). A row says in a sentence
   where the thread stands.
-- **Context** lists the documents, widgets and boards made here and in the threads.
+- **Context** has the instructions that apply here and, under **Made here**, the documents, widgets and boards made here
+  and in the threads.
 - **Reports:** when a thread's run ends, the coordinator reads its answer and checks it against what was asked. The chat
   shows a line with links to the thread and to what it made. A thread that only answered you in itself reports nothing,
   but the next report says what people wrote and answered there.
@@ -54,8 +55,13 @@ places.
   worktrees go in a folder of Pi's on the threads' machine.
 - **Both are in the setting Coordinator**: set them in the Global settings, and **Override here**, both together, in a
   project's or a coordinator's. Disabled there, they are as they were at first.
-- **The goal:** what the work is for; every thread reads it. The line beside the coordinator's name opens it.
-- **Set up** opens the place's Settings: models, machines, instructions and the rest are Roam's own. With a plugin
+- **Instructions** say what the work is for and how it is done; the coordinator and every thread read them. They are Pi's
+  own: write the first ones as you make the coordinator, add, rename and delete them in Context. Those from the project
+  and from Global apply here too, folded there with where they are from, and are changed where they live.
+- **Ask for a change in the chat** ("from now on, British English in every note") and the coordinator proposes it: a card
+  shows the new text and what it replaces, and it is written only once an Editor approves it. It can propose changes only
+  of this coordinator's own instructions, and nothing is written when they were changed or deleted meanwhile.
+- **Set up** opens the place's Settings: models, machines and the rest are Roam's own. With a plugin
   installed that draws places and their settings, it may open there instead.
 
 ## Who sees and does what
@@ -67,7 +73,7 @@ someone the chat's session alone was shared with. Their role in the place decide
 | --- | --- |
 | Viewer | read the chat, the threads and the list |
 | Participant | also write in the chat and the threads, answer questions, resolve threads |
-| Editor | also change the goal, set the limit and the worktree folder here, start threads, change models and machines |
+| Editor | also add and change instructions, approve a proposed change of them, set the limit and the worktree folder here, start threads, change models and machines |
 
 - **Waiting for you** is each person's own: the questions they may answer. Someone who joins after a question was asked
   isn't asked that one.
@@ -76,8 +82,9 @@ someone the chat's session alone was shared with. Their role in the place decide
   Those who do see it find it in the list with a lock. Shared again, all of it can be read by everyone here, as in any
   session, and what it had to report is reported. A thread the coordinator started still counts for the
   limit while Private; any other Private session doesn't, as being held back by it would tell that it is there.
-- **Sharing one thread** shows someone that thread and nothing else of the place. Its agent knows the place's goal,
-  though, and may repeat it: share a thread only with people who may know it.
+- **Sharing one thread** shows someone that thread and nothing else of the place. The instructions that
+  apply to the thread are no exception: they come down to it, so that person can read the coordinator's, the project's
+  and Global's in the thread's Settings. Share a thread only with people who may.
 
 ## Limits
 
@@ -86,6 +93,8 @@ someone the chat's session alone was shared with. Their role in the place decide
 - Worktrees and their branches stay until you remove them (`git worktree remove <folder>`, then
   `git branch -d <branch>`), also when a thread is resolved, archived or deleted. They hold only what git tracks: a
   thread installs dependencies itself, and files such as `.env` aren't copied.
+- A proposed change is written right after Pi was asked whether it still may be: somebody saving the same instructions in
+  that very moment is overwritten, as when two people save at once.
 - It knows nothing of pull requests, and it sends no notifications.
 - Work beyond the limit waits in the coordinator's head, not in the list.
 - What the coordinator and the threads do well depends on the model: they are told how to work, not made to.
@@ -101,9 +110,9 @@ someone the chat's session alone was shared with. Their role in the place decide
 
 ## For agents
 
-`badlogic__coordinator__workspace__make({ workspace, name, goal?, location?, private? })` makes a coordinator, from any
-session; a place's **Coordinator tools** switch it off for the agents there. A coordinator's own session has `start`,
-`tell`, `look`, `answers`, `read`, `message`, `stop` and `resolve` in `badlogic__coordinator__coordinator`, a thread
+`badlogic__coordinator__workspace__make({ workspace, name, instructions?, location?, private? })` makes a coordinator, from any
+session, with `instructions` only where that session's agents are Admin, as Pi asks of agents making any; a place's **Coordinator tools** switch it off for the agents there. A coordinator's own session has `start`,
+`tell`, `look`, `answers`, `read`, `message`, `stop`, `resolve` and `propose` in `badlogic__coordinator__coordinator`, a thread
 has `note`; `api("badlogic__coordinator__coordinator")` describes them.
 
 ## Develop

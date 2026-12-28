@@ -1,6 +1,6 @@
 // The coordinator plugin on the page: the coordinated workspace's view (a chat beside its threads), make form and row in
-// Coding's sidebar, the Coordinator's Settings part (its goal), what a place may override of it, how reports and the
-// agents' tools look in a transcript, and the plugin's texts.
+// Coding's sidebar, what a place may override of it, how reports, the agents' tools and a proposed change of the
+// instructions look in a transcript, and the plugin's texts.
 
 import { defineFacet, Pi, Translations } from "@earendil-works/pi-roam/v1";
 import { CodingApp, Project } from "@earendil-works/pi-roam/v1/coding";
@@ -10,6 +10,7 @@ import {
 	PluginTexts,
 	pageHold,
 	Recommended,
+	requestForm,
 	thingPage,
 	workspacePage,
 } from "@earendil-works/pi-roam/v1/web";
@@ -32,10 +33,11 @@ import { messages } from "./messages.ts";
 import { OwnSessionHome } from "./own-session-home.tsx";
 import { PLACE_SETTINGS_READ, PlaceSettingsMake, PlaceSettingsPart } from "./place-settings-form.tsx";
 import { coordinatorPlugin } from "./plugin.ts";
+import { InstructionsProposal } from "./proposal.ts";
+import { ProposalDescription, ProposalForm } from "./proposal-form.tsx";
 import { CoordinatorRowEnd } from "./rail-row.tsx";
 import { ReportBody } from "./report-entry.tsx";
 import { viewRoute } from "./route.ts";
-import { CoordinatorSettings, SETTINGS_READ } from "./settings.tsx";
 import { ThreadHeadItem } from "./thread-head.tsx";
 import { WORKSPACE_READ, WorkspaceScreen } from "./workspace-screen.tsx";
 
@@ -58,6 +60,7 @@ export default defineFacet((_host, self) => {
 		title: messages.message("workspace"),
 		icon: CallSplitIcon,
 		make: { component: CoordinatorMake },
+		fixedLine: messages.message("fixedLine"),
 		views: [
 			{
 				id: CoordinatorView,
@@ -76,11 +79,10 @@ export default defineFacet((_host, self) => {
 	]);
 	pageHold(self, OwnSessionHome);
 	thingPage(self, CoordinatorKind, {
-		title: messages.message("goalLabel"),
+		title: messages.message("threads"),
 		icon: CallSplitIcon,
 		views: [],
 		configuration: true,
-		settings: { component: CoordinatorSettings, read: SETTINGS_READ },
 	});
 	thingPage(self, SettingsKind, {
 		title: messages.message("coordinator"),
@@ -105,4 +107,9 @@ export default defineFacet((_host, self) => {
 	]);
 	entryRenderer(self, ReportEntry, ReportBody);
 	coordinatorCards(self);
+	requestForm(self, InstructionsProposal, ProposalForm, {
+		icon: CallSplitIcon,
+		title: messages.message("proposalTitle"),
+		description: ProposalDescription,
+	});
 });

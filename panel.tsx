@@ -1,6 +1,6 @@
 // The panel beside the chat (where there is no room for both, the screen under its tabs): the threads (`overview.tsx`)
-// and what was made (`context.tsx`) as two tabs, and what they open in their place: a thread with its session's own
-// header, and, each under a bar with its way back, a new thread's start, or a document, a widget, a board.
+// and their context (`context.tsx`) as two tabs, and what they open in their place: a thread with its session's own
+// header, and, each under a bar with its way back, a new thread's start, or instructions, a document, a widget, a board.
 
 import { Button, IconButton, Tabs } from "@earendil-works/elanor-react";
 import type { SessionId, WorkspaceId } from "@earendil-works/pi-roam/v1";
@@ -32,7 +32,7 @@ import { type ThreadActs, ThreadHead } from "./thread-head.tsx";
 import type { ThreadsHeld } from "./threads-held.ts";
 
 /** What the view reads of the Coordinator. */
-export const COORDINATOR_READ = ["goal", "session", "threads"] as const;
+export const COORDINATOR_READ = ["session", "threads"] as const;
 
 /** The Coordinator as the view holds it. */
 export type CoordinatorHeld = Held<typeof CoordinatorKind.contract, typeof COORDINATOR_READ>;
@@ -112,7 +112,7 @@ const TABS = [CHAT, ...TABS_BESIDE] as const;
 
 /**
  * The tabs, each a step of its own: the chat (unless it stands beside them), the threads with how many wait for the
- * reader, what was made; and New thread at their end for someone who may start one.
+ * reader, the context; and New thread at their end for someone who may start one.
  */
 export function PanelTabs({ both, route, threads, workspace }: Omit<PanelProps, "held">) {
 	const { t } = useMessages(messages);

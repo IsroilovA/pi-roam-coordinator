@@ -72,9 +72,7 @@ function starting(title: string, model: ModelChoice, more = ""): string {
 describe("a coordinated workspace", () => {
 	it("starts a shared thread with the brief and the person's words, and hears its report", async () => {
 		const threads = await modelAnswering(world, ["## The note is written\n\nIt is in **tea.md**."]);
-		const tea = await coordinatorAnswering(world, [starting("Green tea", threads), "Started.", "It is done."], {
-			goal: "Good tea",
-		});
+		const tea = await coordinatorAnswering(world, [starting("Green tea", threads), "Started.", "It is done."]);
 		await say(world, tea.session, "Write a note about tea. Do not restrict it to green tea!");
 		const heard = await saidIn(world, tea.session, (text) => text.includes("It is done."), "the last answer");
 		assert.match(heard, /Thread "Green tea" \([^)]+\) finished a run\.\n\n## The note is written/);
@@ -153,6 +151,20 @@ describe("a coordinated workspace", () => {
 		const heard = await saidIn(world, tea.session, (text) => text.includes("Noted."), "the report");
 		assert.match(heard, /finished a run\.\n\nBirch it is\.[\s\S]*- \[\d+\] Ann wrote: Take the birch, please/);
 		assert.equal(heard.split("finished a run").length, 2, heard);
+	});
+
+	it("knows a thread that asked a person for something else than an answer to wait", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
+		const ask = `return await tools.pi__things__workspace__ask_elevation(${JSON.stringify({ workspace: tea.place, why: "To set it up" })});`;
+		const model = await modelAnswering(world, [script(ask), "I asked for Admin."]);
+		await say(world, await newSession(world, tea.place, "Set it up", { model }), "Set it up");
+		await notesOf(
+			world,
+			world.owner,
+			tea,
+			([note]) => note?.line === "I asked for Admin." && note.asking,
+			"the thread waiting",
+		);
 	});
 
 	it("makes no second report of a question the thread took back, and leaves the thread resolved", async () => {
@@ -261,23 +273,23 @@ describe("a coordinated workspace", () => {
 		);
 	});
 
-	it("gives each role its own: a Viewer reads, a Participant resolves, an Editor configures", async () => {
-		const tea = await coordinatorAnswering(world, ["Hi."], { goal: "Good tea" });
+	it("lets a Viewer read and a Participant resolve", async () => {
+		const tea = await coordinatorAnswering(world, ["Hi."]);
 		const thread = await newSession(world, tea.place, "Green tea");
-		const may = async (role: "viewer" | "participant" | "editor") => {
+		const may = async (role: "viewer" | "participant") => {
 			const who = await person(world.t, { name: role, in: [tea.place], role }, context);
 			return coordinating(world, who, tea, async (ref, ctx) => {
-				assert.equal(withTicks(ref, "read")!.goal.value, "Good tea");
 				const mark = withTicks(ref, "mark");
 				await mark?.setResolved({ thread, resolved: true }, ctx);
-				const configure = withTicks(ref, "configure");
-				await configure?.setGoal({ goal: "Good tea" }, ctx);
-				return [mark !== undefined, configure !== undefined, withTicks(ref, "coordinate") !== undefined];
+				return [
+					withTicks(ref, "read") !== undefined,
+					mark !== undefined,
+					withTicks(ref, "coordinate") !== undefined,
+				];
 			});
 		};
-		assert.deepEqual(await may("viewer"), [false, false, false]);
-		assert.deepEqual(await may("participant"), [true, false, false]);
-		assert.deepEqual(await may("editor"), [true, true, false]);
+		assert.deepEqual(await may("viewer"), [true, false, false]);
+		assert.deepEqual(await may("participant"), [true, true, false]);
 		await notesOf(world, world.owner, tea, ([note]) => note?.resolved === true, "resolved");
 		await assert.rejects(
 			coordinating(world, world.owner, tea, (ref, ctx) =>
@@ -336,7 +348,7 @@ describe("a coordinated workspace", () => {
 	});
 
 	it("is made by an agent asked to, where it may make places", async () => {
-		const make = `return await tools.badlogic__coordinator__workspace__make({ workspace: ${JSON.stringify(world.pi)}, name: 'Tea', goal: 'Good tea' });`;
+		const make = `return await tools.badlogic__coordinator__workspace__make({ workspace: ${JSON.stringify(world.pi)}, name: 'Tea' });`;
 		await startOn(world, await modelAnswering(world, [script(make), "Made."]));
 		const session = await newSession(world, world.pi, "Setup");
 		await as(world, world.owner, async (ctx) => {

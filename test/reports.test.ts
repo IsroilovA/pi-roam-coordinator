@@ -21,7 +21,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { ModelChoice } from "@earendil-works/pi-roam/v1/harness";
 import { SessionControl } from "@earendil-works/pi-roam/v1/sessions";
-import { callAnswer, person, within } from "@earendil-works/pi-roam/v1/testing";
+import { callAnswer, within } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatedWorkspace, CoordinatorKind, SettingsKind } from "../contract.ts";
 import { deliver, type Looks, sweep } from "../reports.ts";
 import { ownOf, sessionsAt } from "../standing.ts";
@@ -813,21 +813,4 @@ describe("the coordinator's session", () => {
 		await say(world, next!, "Hello");
 		await saidIn(world, next!, (text) => text.includes("Hi."), "its answer");
 	});
-});
-
-it("tells a guest of one thread not what the work is for", async () => {
-	const tea = await coordinatorAnswering(world, ["Hi."], { goal: "Secret tea" });
-	const thread = await newSession(world, tea.place, "Green tea");
-	const guest = await person(world.t, { name: "Gil", in: [thread], role: "participant" }, context);
-	const member = await person(world.t, { name: "Ann", in: [tea.place], role: "viewer" }, context);
-	const goalOf = (who: typeof guest) =>
-		as(world, who, async (ctx) => {
-			const ref = withTicks(
-				await ctx.get(CoordinatorKind.contract, { workspace: thread, thing: tea.coordinator }),
-				"read",
-			)!;
-			return until(ref.goal, () => true, within("the goal", ctx));
-		});
-	assert.equal(await goalOf(guest), null);
-	assert.equal(await goalOf(member), "Secret tea");
 });

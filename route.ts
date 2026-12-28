@@ -5,7 +5,7 @@
 import { type SessionId, sessionOf, type ThingId, type WorkspaceId } from "@earendil-works/pi-roam/v1";
 import type { RouteShape, Target, ViewRoute } from "@earendil-works/pi-roam/v1/web";
 
-/** What shows beside the chat: one of the lists, a new thread's start, a thread, or a thing made here. */
+/** What shows beside the chat: one of the lists, a new thread's start, a thread, or a thing. */
 export type Beside =
 	/** The workspace itself: its chat, the threads beside it where there is room. */
 	| { readonly kind: "chat" }
@@ -13,7 +13,7 @@ export type Beside =
 	| { readonly kind: "context" }
 	| { readonly kind: "new" }
 	| { readonly kind: "thread"; readonly session: SessionId }
-	/** A document, a widget, a board, seen from `workspace`; the piece after it is its own view's. */
+	/** Instructions, a document, a widget, a board, seen from `workspace`; the piece after it is its own view's. */
 	| { readonly kind: "thing"; readonly workspace: WorkspaceId; readonly thing: ThingId };
 
 /** The view's route, as its parts get it. */

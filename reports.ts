@@ -5,7 +5,8 @@
 // What happened unseen (the plugin was off, the thread was elsewhere, a worker died) is not pieced together afterwards:
 // the thread did something later than what was seen of it, so the coordinator gets one line saying when, and reads the
 // thread itself. That is noticed at the thread's next run, or by a sweep once a minute over the sessions' rows, which
-// wakes no session. The sweep also delivers what waited, and sees to the coordinator's own session (`own-session.ts`).
+// wakes no session. The sweep also delivers what waited, carries out what people answered (`proposals.ts`) and sees to
+// the coordinator's own session (`own-session.ts`).
 //
 // Who may see a thread now is what counts, when a report goes out: everyone here can read all of a thread that is here.
 
@@ -31,6 +32,7 @@ import { madeIn } from "./made.ts";
 import { keepOwnSession, touched } from "./own-session.ts";
 import { settingsAt } from "./place-settings.ts";
 import { coordinatorPlugin } from "./plugin.ts";
+import { settleProposals } from "./proposals.ts";
 import type { Question, Run, Said } from "./run.ts";
 import {
 	isBusy,
@@ -45,6 +47,7 @@ import {
 	standing,
 } from "./standing.ts";
 import { CoordinatorStore, type StoredReport, type StoredThread, UNKNOWN } from "./store.ts";
+import { authorNamed, tellCoordinator } from "./tell-coordinator.ts";
 import { hasRoom } from "./threads.ts";
 import type { Turns } from "./turns.ts";
 import { lineOf, missedText, type Quiet, reportText, roomText, saidText, settledLine, wroteLine } from "./words.ts";
@@ -117,6 +120,7 @@ async function sweepOne(known: Known, looks: Looks, root: Ctx<PiRoamPrincipal>):
 	}
 	await markAbsent(known, own, new Set(live.map(({ session }) => session)), root);
 	await deliver(known, root);
+	await settleProposals(known, root);
 }
 
 /** What sweeps look at beside the store: which sessions' workers run, and the sessions started to say how they stand. */
@@ -344,14 +348,6 @@ export async function deliver(known: Known, root: Ctx<PiRoamPrincipal>): Promise
 }
 
 /**
- * The plugin as who speaks, under the name its card shows: a report's thread, else the coordinator. Roam keeps a
- * plugin's messages through a Stop, unlike another session's, which it drops on the way.
- */
-function authorNamed(name: string) {
-	return { kind: "plugin", plugin: coordinatorPlugin.name, name } as const;
-}
-
-/**
  * The chat a report of `session` goes to and the thread's name, by where both are now; `undefined` while the chat is
  * outside its workspace, or the thread Private, archived or elsewhere.
  */
@@ -406,13 +402,6 @@ async function tellRoom(known: Known, root: Ctx<PiRoamPrincipal>): Promise<void>
 	const own = await ownOf(known, root);
 	if (own.refusedAt === NO_TIME || !(await isHome(own, root))) return;
 	if (!(await hasRoom(known, own, (await settingsAt(own.place, root)).limit, root))) return;
-	const requestId = `coordinator:room:${own.refusedAt}`;
-	const message = {
-		text: roomText(await quietSince(known, own, root)),
-		author: authorNamed("Coordinator"),
-		requestId,
-		whenBusy: "followUp",
-	} as const;
-	await (await root.get(SessionControl, { session: own.session })).send(message, root);
+	await tellCoordinator(own, roomText(await quietSince(known, own, root)), `room:${own.refusedAt}`, root);
 	await known.store.toldRoom({ coordinator: known.coordinator, refusedAt: own.refusedAt }, root);
 }

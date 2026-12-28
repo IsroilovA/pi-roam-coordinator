@@ -1,4 +1,4 @@
-// The store as versions 0.1.0 and 0.2.0 left it, opened by the code of now: Coordinators and threads come along, and a
+// The store as versions 0.1.0 and 0.2.0, and one between releases, left it, opened by the code of now: Coordinators and threads come along, and a
 // thread of 0.1.0 counts as not seen yet. It also holds the tables of a version before 0.1.0, which nothing may trip
 // over.
 
@@ -28,12 +28,20 @@ import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/se
 import { ids } from "@earendil-works/pi-roam/v1/testing";
 import { CoordinatorKind } from "../contract.ts";
 import { coordinatorPlugin } from "../plugin.ts";
-import { CoordinatorStore, CoordinatorsV1, CoordinatorsV2, serveStore, ThreadsV1, UNKNOWN } from "../store.ts";
+import {
+	CoordinatorStore,
+	CoordinatorsV1,
+	CoordinatorsV2,
+	CoordinatorsV3,
+	serveStore,
+	ThreadsV1,
+	UNKNOWN,
+} from "../store.ts";
 
 const COORDINATOR = ids.thing("c1", CoordinatorKind);
-const ROW = { coordinator: COORDINATOR, place: ids.workspace("p1"), goal: "Good tea", making: false };
-/** Each had a limit of its own. */
-const OLD_ROW = { ...ROW, session: "s1", limit: 3 };
+const ROW = { coordinator: COORDINATOR, place: ids.workspace("p1"), making: false };
+/** Each had a goal and a limit of its own. */
+const OLD_ROW = { ...ROW, goal: "Good tea", session: "s1", limit: 3 };
 const THREAD = {
 	coordinator: COORDINATOR,
 	session: ids.session("t1"),
@@ -84,6 +92,20 @@ const facet020 = defineFacet((host) => {
 			fill: (_args, ctx) =>
 				self.tx(async (tx) => {
 					tx.put(coordinators, { ...OLD_ROW, refusedAt: epochOf(7) });
+					return null;
+				}, ctx),
+		};
+	});
+});
+
+/** As it was before the goal went, never in a release. */
+const facetUnreleased = defineFacet((host) => {
+	host.serve(OldStore, (_params, self) => {
+		const coordinators = self.table(CoordinatorsV3);
+		return {
+			fill: (_args, ctx) =>
+				self.tx(async (tx) => {
+					tx.put(coordinators, { ...ROW, goal: "Good tea", session: "s1", refusedAt: epochOf(7) });
 					return null;
 				}, ctx),
 		};
@@ -144,5 +166,13 @@ it("reads the Coordinators of version 0.2.0", async () => {
 	await reopened(facet020, async (store) => {
 		const coordinators = await store.coordinators.all.page({}, 10, context);
 		assert.deepEqual(coordinators.items, [{ ...ROW, session: "s1", refusedAt: 7 }]);
+	});
+});
+
+it("reads the Coordinators of the version with a goal and no limit", async () => {
+	await reopened(facetUnreleased, async (store) => {
+		const coordinators = await store.coordinators.all.page({}, 10, context);
+		assert.deepEqual(coordinators.items, [{ ...ROW, session: "s1", refusedAt: 7 }]);
+		assert.deepEqual((await store.proposals.all.page({}, 10, context)).items, []);
 	});
 });
