@@ -220,7 +220,7 @@ describe("a coordinated workspace", () => {
 		await settingsIn(world, tea.place, { limit: 1 });
 		await say(world, tea.session, "Do both");
 		const first = await saidIn(world, tea.session, (text) => text.includes("One runs."), "the first start");
-		assert.match(first, /started \| [^|]*no room: as many threads work here as may at once, 1 /);
+		assert.match(first, /started \| [^|]*no room, at most 1 may work at once/);
 		await saidIn(world, tea.session, (text) => text.includes("Two runs."), "the second start");
 		const sessions = await sessionsIn(world, world.owner, tea.place, (names) => names.length === 3, "both threads");
 		assert.deepEqual([...sessions.keys()].sort(), ["Coordinator", "One", "Two"]);

@@ -305,8 +305,7 @@ async function needRoom(acting: Acting, own: Own, thread: SessionId | undefined,
 	await store.set({ coordinator, refusedAt: epochNow() }, root);
 	throw invalid(
 		"args",
-		`coordinator: no room: as many threads work here as may at once, ${limit} (a person can change it with Coordinator ` +
-			"in this place's settings). You're told when there is room; remember what you wanted to start or tell.",
+		`coordinator: no room, at most ${limit} may work at once. You'll be told when there is room; remember what was refused.`,
 	);
 }
 
