@@ -311,6 +311,14 @@
 	block-size: var(--semantic-dimension-size-icon-small);
 }
 
+/* The comet's slot in the sidebar, as wide as a session's there, so they stand under each other. */
+.rowMark {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	inline-size: var(--semantic-dimension-size-icon);
+}
+
 /* The comet, centred in the slot it stands in and in the text's colour, as in Coding's rail. */
 .working {
 	display: inline-flex;

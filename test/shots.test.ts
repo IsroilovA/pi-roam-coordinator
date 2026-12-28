@@ -190,6 +190,8 @@ describe("the view", () => {
 		await b.click("[data-coordinator-request] button[type=submit]");
 		await saidIn(world, tea.black, (text) => text.includes("2 g, three minutes"), "the answer taken up");
 		await b.wait(`document.querySelector("[data-coordinator-waiting]") === null`);
+		// Nothing waits any more, and one thread still works.
+		await b.wait(shown("[data-coordinator-row-works]"));
 
 		await b.click(`[data-coordinator-thread-row="${tea.green}"] a`);
 		await b.wait(shown(`[data-coordinator-thread="${tea.green}"] [data-composer]`));

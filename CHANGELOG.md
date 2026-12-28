@@ -11,7 +11,7 @@
 - Ask in the chat for a change of how all work is done: the coordinator proposes it, and it is written when an Editor
   approves it on its card.
 - The line between the chat and the threads can be dragged; how wide you left them is kept on each device.
-- The sidebar says how many threads of a coordinator wait for you.
+- The sidebar says how many threads of a coordinator wait for you, or that something works there.
 - **Open in full** for a thread or a document opened beside the chat.
 
 ### Changed

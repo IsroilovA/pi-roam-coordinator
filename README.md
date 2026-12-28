@@ -28,8 +28,9 @@ places.
   right beside it. So a thread can be opened, written to (also while it works), stopped, given another model or machine,
   renamed, moved, shared and archived as any session. You can start one yourself; the coordinator knows of it.
 - **Where it is:** in Coding, a row in the sidebar with its threads below it, and a number on it while some of them wait
-  for you. Pressed, it shows its chat with the panel beside it, Threads and Context. Drag the line between them to give
-  either more room; double-click it to put it back. In a small window and on a phone they are tabs instead.
+  for you, else the moving dots while something works there. Pressed, it shows its chat with the panel beside it,
+  Threads and Context. Drag the line between them to give either more room; double-click it to put it back. In a small
+  window and on a phone they are tabs instead.
 - **Beside or whole:** a thread opened from the chat or the list opens beside the chat, **Open in full** gives it the
   whole screen; opened from the sidebar it is there at once.
 - **Threads** is the list, by what each needs from you: waiting for you (it asks you something, or it failed), working,
